@@ -34,5 +34,14 @@ regex = "1"
 # ANSI stripping
 strip-ansi-escapes = "0.2"
 
+# Database
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Glob matching for auto-approve rules
+glob-match = "0.2"
+
+# Home directory resolution
+dirs = "6"
+
 # Misc
 futures-util = "0.3"

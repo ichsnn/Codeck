@@ -55,6 +55,17 @@ pub enum RiskLevelConfig {
     Critical,
 }
 
+impl RiskLevelConfig {
+    pub fn severity(&self) -> u8 {
+        match self {
+            RiskLevelConfig::Low => 0,
+            RiskLevelConfig::Medium => 1,
+            RiskLevelConfig::High => 2,
+            RiskLevelConfig::Critical => 3,
+        }
+    }
+}
+
 fn default_host() -> String {
     "0.0.0.0".to_string()
 }

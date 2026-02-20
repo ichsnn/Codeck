@@ -256,23 +256,29 @@ async fn handle_message(
         }
 
         ClientMessage::ListProjects => {
-            let projects: Vec<ProjectInfo> = state
-                .config
-                .project_paths
-                .iter()
-                .map(|p| {
-                    let name = std::path::Path::new(p)
+            // Merge DB projects with config project_paths
+            let mut projects = state
+                .storage
+                .get_projects()
+                .unwrap_or_default();
+
+            // Ensure all config paths are present
+            let known_paths: std::collections::HashSet<String> =
+                projects.iter().map(|p| p.path.clone()).collect();
+            for path in &state.config.project_paths {
+                if !known_paths.contains(path) {
+                    let name = std::path::Path::new(path)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| p.clone());
-                    ProjectInfo {
-                        path: p.clone(),
+                        .unwrap_or_else(|| path.clone());
+                    projects.push(ProjectInfo {
+                        path: path.clone(),
                         name,
                         last_used: None,
                         git_branch: None,
-                    }
-                })
-                .collect();
+                    });
+                }
+            }
 
             let _ = tx.send(ServerMessage::ProjectList { projects });
         }
@@ -282,15 +288,21 @@ async fn handle_message(
             *active = Some(path.clone());
             tracing::info!("switched active project to: {path}");
 
+            if let Err(e) = state.storage.update_project_last_used(&path) {
+                tracing::warn!("failed to update project last_used: {e}");
+            }
+
             let status = state.status().await;
             let _ = tx.send(ServerMessage::StatusUpdate(status));
         }
 
-        ClientMessage::GetHistory { limit: _ } => {
-            // MVP: no persistence yet, return empty
-            let _ = tx.send(ServerMessage::History {
-                sessions: vec![],
-            });
+        ClientMessage::GetHistory { limit } => {
+            let active_project = state.active_project.read().await;
+            let sessions = state
+                .storage
+                .get_sessions(active_project.as_deref(), limit)
+                .unwrap_or_default();
+            let _ = tx.send(ServerMessage::History { sessions });
         }
     }
 }

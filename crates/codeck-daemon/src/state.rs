@@ -1,3 +1,4 @@
+use crate::storage::Storage;
 use codeck_core::config::DaemonConfig;
 use codeck_core::protocol::ServerMessage;
 use std::collections::HashMap;
@@ -33,10 +34,11 @@ pub struct AppState {
     pub active_project: RwLock<Option<String>>,
     pub pending_permissions: RwLock<HashMap<Uuid, PendingPermission>>,
     pub start_time: chrono::DateTime<chrono::Utc>,
+    pub storage: Storage,
 }
 
 impl AppState {
-    pub fn new(config: DaemonConfig) -> Arc<Self> {
+    pub fn new(config: DaemonConfig, storage: Storage) -> Arc<Self> {
         let active_project = config.project_paths.first().cloned();
         Arc::new(Self {
             config,
@@ -45,6 +47,7 @@ impl AppState {
             active_project: RwLock::new(active_project),
             pending_permissions: RwLock::new(HashMap::new()),
             start_time: chrono::Utc::now(),
+            storage,
         })
     }
 

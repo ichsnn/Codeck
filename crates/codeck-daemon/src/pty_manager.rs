@@ -1,4 +1,4 @@
-use crate::permission;
+use crate::permission::{self, PermissionInfo};
 use crate::state::AppState;
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -130,138 +130,24 @@ impl PtyManager {
                             });
                             state.broadcast(&msg).await;
 
-                            // Check for permission prompts in the accumulated line buffer
-                            // Process complete lines
+                            // Check for permission prompts in complete lines
                             while let Some(newline_pos) = line_buffer.find('\n') {
                                 let line = line_buffer[..newline_pos].to_string();
                                 line_buffer = line_buffer[newline_pos + 1..].to_string();
 
                                 if let Some(perm_info) = permission::detect_permission(&line) {
-                                    let request_id = Uuid::new_v4();
-
-                                    tracing::info!(
-                                        request_id = %request_id,
-                                        action = %perm_info.action,
-                                        detail = %perm_info.detail,
-                                        "permission prompt detected"
-                                    );
-
-                                    // Create oneshot channel for the response
-                                    let (perm_tx, perm_rx) = oneshot::channel::<bool>();
-                                    {
-                                        let mut pending = state.pending_permissions.write().await;
-                                        pending.insert(
-                                            request_id,
-                                            crate::state::PendingPermission { tx: perm_tx },
-                                        );
-                                    }
-
-                                    // Broadcast permission request
-                                    let perm_msg = ServerMessage::PermissionRequest(PermissionRequest {
-                                        id: request_id,
-                                        session_id,
-                                        action: perm_info.action,
-                                        detail: perm_info.detail,
-                                        risk_level: perm_info.risk_level,
-                                        timestamp: Utc::now(),
-                                    });
-                                    state.broadcast(&perm_msg).await;
-
-                                    // Wait for response with timeout
-                                    let timeout_secs = state.config.permission_timeout_secs;
-                                    let writer_clone = pty_writer.clone();
-
-                                    let approved = tokio::select! {
-                                        result = perm_rx => {
-                                            result.unwrap_or(false)
-                                        }
-                                        _ = tokio::time::sleep(
-                                            std::time::Duration::from_secs(timeout_secs)
-                                        ) => {
-                                            tracing::warn!(
-                                                request_id = %request_id,
-                                                "permission timeout, auto-rejecting"
-                                            );
-                                            false
-                                        }
-                                    };
-
-                                    // Clean up pending permission
-                                    {
-                                        let mut pending = state.pending_permissions.write().await;
-                                        pending.remove(&request_id);
-                                    }
-
-                                    // Write response to PTY
-                                    let response = if approved { "y\n" } else { "n\n" };
-                                    let mut w = writer_clone.lock().await;
-                                    if let Err(e) = w.write_all(response.as_bytes()) {
-                                        tracing::error!("failed to write permission response: {e}");
-                                    }
-                                    let _ = w.flush();
+                                    handle_permission(
+                                        perm_info, session_id, &state, &pty_writer,
+                                    ).await;
                                 }
                             }
 
-                            // Also check the remaining line buffer (might have prompt without newline)
+                            // Also check partial line buffer (prompt without trailing newline)
                             if !line_buffer.is_empty() {
                                 if let Some(perm_info) = permission::detect_permission(&line_buffer) {
-                                    let request_id = Uuid::new_v4();
-
-                                    tracing::info!(
-                                        request_id = %request_id,
-                                        action = %perm_info.action,
-                                        "permission prompt detected (partial line)"
-                                    );
-
-                                    let (perm_tx, perm_rx) = oneshot::channel::<bool>();
-                                    {
-                                        let mut pending = state.pending_permissions.write().await;
-                                        pending.insert(
-                                            request_id,
-                                            crate::state::PendingPermission { tx: perm_tx },
-                                        );
-                                    }
-
-                                    let perm_msg = ServerMessage::PermissionRequest(PermissionRequest {
-                                        id: request_id,
-                                        session_id,
-                                        action: perm_info.action,
-                                        detail: perm_info.detail,
-                                        risk_level: perm_info.risk_level,
-                                        timestamp: Utc::now(),
-                                    });
-                                    state.broadcast(&perm_msg).await;
-
-                                    let timeout_secs = state.config.permission_timeout_secs;
-                                    let writer_clone = pty_writer.clone();
-
-                                    let approved = tokio::select! {
-                                        result = perm_rx => {
-                                            result.unwrap_or(false)
-                                        }
-                                        _ = tokio::time::sleep(
-                                            std::time::Duration::from_secs(timeout_secs)
-                                        ) => {
-                                            tracing::warn!(
-                                                request_id = %request_id,
-                                                "permission timeout, auto-rejecting"
-                                            );
-                                            false
-                                        }
-                                    };
-
-                                    {
-                                        let mut pending = state.pending_permissions.write().await;
-                                        pending.remove(&request_id);
-                                    }
-
-                                    let response = if approved { "y\n" } else { "n\n" };
-                                    let mut w = writer_clone.lock().await;
-                                    if let Err(e) = w.write_all(response.as_bytes()) {
-                                        tracing::error!("failed to write permission response: {e}");
-                                    }
-                                    let _ = w.flush();
-
+                                    handle_permission(
+                                        perm_info, session_id, &state, &pty_writer,
+                                    ).await;
                                     line_buffer.clear();
                                 }
                             }
@@ -290,7 +176,7 @@ impl PtyManager {
 
         let summary = ExecutionSummary {
             session_id,
-            prompt,
+            prompt: prompt.clone(),
             files_changed: vec![],
             duration_ms,
             success: true,
@@ -300,12 +186,100 @@ impl PtyManager {
             ),
         };
 
+        // Persist session to storage
+        if let Err(e) = self.state.storage.save_session(
+            session_id,
+            &working_dir,
+            &prompt,
+            Some(&output_buffer),
+            &[],
+            true,
+            duration_ms,
+        ) {
+            tracing::error!(session_id = %session_id, "failed to save session: {e}");
+        }
+
         // Broadcast completion
         let msg = ServerMessage::ExecutionComplete(summary.clone());
         self.state.broadcast(&msg).await;
 
         Ok(summary)
     }
+}
+
+/// Handle a detected permission prompt: try auto-approve first, otherwise
+/// broadcast to connected clients and wait for a response.
+async fn handle_permission(
+    perm_info: PermissionInfo,
+    session_id: Uuid,
+    state: &Arc<AppState>,
+    pty_writer: &Arc<tokio::sync::Mutex<Box<dyn Write + Send>>>,
+) {
+    let request_id = Uuid::new_v4();
+
+    tracing::info!(
+        request_id = %request_id,
+        action = %perm_info.action,
+        detail = %perm_info.detail,
+        "permission prompt detected"
+    );
+
+    // Try auto-approve from config rules
+    if let Some(approved) = permission::should_auto_approve(
+        &perm_info,
+        &state.config.auto_approve_rules,
+    ) {
+        tracing::info!(
+            request_id = %request_id,
+            approved,
+            "auto-approve rule matched"
+        );
+        let response = if approved { "y\n" } else { "n\n" };
+        let mut w = pty_writer.lock().await;
+        if let Err(e) = w.write_all(response.as_bytes()) {
+            tracing::error!("failed to write auto-approve response: {e}");
+        }
+        let _ = w.flush();
+        return;
+    }
+
+    // No auto-approve rule matched — ask clients
+    let (perm_tx, perm_rx) = oneshot::channel::<bool>();
+    {
+        let mut pending = state.pending_permissions.write().await;
+        pending.insert(request_id, crate::state::PendingPermission { tx: perm_tx });
+    }
+
+    let perm_msg = ServerMessage::PermissionRequest(PermissionRequest {
+        id: request_id,
+        session_id,
+        action: perm_info.action,
+        detail: perm_info.detail,
+        risk_level: perm_info.risk_level,
+        timestamp: Utc::now(),
+    });
+    state.broadcast(&perm_msg).await;
+
+    let timeout_secs = state.config.permission_timeout_secs;
+    let approved = tokio::select! {
+        result = perm_rx => result.unwrap_or(false),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(timeout_secs)) => {
+            tracing::warn!(request_id = %request_id, "permission timeout, auto-rejecting");
+            false
+        }
+    };
+
+    {
+        let mut pending = state.pending_permissions.write().await;
+        pending.remove(&request_id);
+    }
+
+    let response = if approved { "y\n" } else { "n\n" };
+    let mut w = pty_writer.lock().await;
+    if let Err(e) = w.write_all(response.as_bytes()) {
+        tracing::error!("failed to write permission response: {e}");
+    }
+    let _ = w.flush();
 }
 
 /// Blocking function that reads from PTY and sends output through channel.
