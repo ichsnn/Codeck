@@ -1,12 +1,16 @@
+mod discovery;
 mod permission;
 mod pty_manager;
 mod server;
+mod session;
 mod state;
 mod storage;
+mod watcher;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use codeck_core::config::DaemonConfig;
+use codeck_core::crypto;
 
 #[derive(Parser)]
 #[command(name = "codeck-daemon", version, about = "Codeck relay daemon for Claude Code")]
@@ -26,6 +30,13 @@ enum Commands {
         /// Specific project path to open
         #[arg(long)]
         project: Option<String>,
+    },
+
+    /// Show pairing code for mobile app
+    Pair {
+        /// Print once and exit (default: refresh every 30s)
+        #[arg(long)]
+        once: bool,
     },
 }
 
@@ -61,6 +72,14 @@ async fn main() -> Result<()> {
                 }
             }
 
+            // Ensure TOTP secret exists (generate if missing)
+            if config.totp_secret.is_none() {
+                config.totp_secret = Some(crypto::generate_totp_secret());
+                if let Err(e) = config.save() {
+                    tracing::warn!("failed to save TOTP secret to config: {e}");
+                }
+            }
+
             // Initialize storage
             let db_storage = storage::Storage::new(&config.db_path).unwrap_or_else(|e| {
                 eprintln!("  FATAL: failed to open database: {e}");
@@ -78,11 +97,31 @@ async fn main() -> Result<()> {
                 }
             }
 
+            // Start mDNS broadcast (non-fatal if it fails)
+            let _mdns_daemon = if config.enable_mdns {
+                match discovery::start_mdns_broadcast(config.port) {
+                    Ok(d) => {
+                        println!("  mDNS broadcasting: _codeck._tcp.local.");
+                        Some(d)
+                    }
+                    Err(e) => {
+                        tracing::warn!("mDNS failed (non-fatal): {e}");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
             // Print banner
             println!();
             println!("  Codeck Daemon v{}", env!("CARGO_PKG_VERSION"));
-            println!("  WebSocket listening on ws://{}:{}", config.host, config.port);
+            println!(
+                "  WebSocket listening on ws://{}:{}",
+                config.host, config.port
+            );
             println!("  Database: {}", config.db_path);
+            println!("  Run 'codeck-daemon pair' to get the pairing code.");
             println!("  Waiting for mobile client...");
             println!();
 
@@ -99,6 +138,49 @@ async fn main() -> Result<()> {
                     tracing::info!("shutting down...");
                     println!("\n  Shutting down gracefully...");
                 }
+            }
+        }
+
+        Commands::Pair { once } => {
+            let mut config = DaemonConfig::load().unwrap_or_else(|e| {
+                tracing::warn!("failed to load config, using defaults: {e}");
+                DaemonConfig::default()
+            });
+
+            // Ensure TOTP secret exists
+            if config.totp_secret.is_none() {
+                config.totp_secret = Some(crypto::generate_totp_secret());
+                if let Err(e) = config.save() {
+                    eprintln!("Warning: failed to save TOTP secret: {e}");
+                }
+            }
+
+            let secret = config.totp_secret.as_ref().unwrap();
+
+            loop {
+                match crypto::generate_totp_code(secret) {
+                    Ok(code) => {
+                        println!();
+                        println!("  Codeck Pairing Code");
+                        println!("  ===================");
+                        println!("  Code:  {code}");
+                        println!("  Enter this code in the Codeck mobile app.");
+                        if !once {
+                            println!("  (Refreshes every 30s — press Ctrl+C to exit)");
+                        }
+                        println!();
+                    }
+                    Err(e) => {
+                        eprintln!("Error generating TOTP code: {e}");
+                        std::process::exit(1);
+                    }
+                }
+
+                if once {
+                    break;
+                }
+
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             }
         }
     }

@@ -17,16 +17,19 @@ codeck/
     └── codeck-daemon/          # Relay daemon binary
 ```
 
-- **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), and shared types used by both daemon and future mobile FFI.
-- **codeck-daemon** — Background service that listens for WebSocket connections, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, and persists session history to SQLite.
+- **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), cryptography primitives (`crypto.rs`), and shared types used by both daemon and future mobile FFI.
+- **codeck-daemon** — Background service that listens for WebSocket connections, authenticates clients via TOTP pairing + JWT, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, broadcasts itself via mDNS, and persists session history to SQLite.
 
 ### Daemon Modules
 
 | Module | Description |
 |--------|-------------|
-| `server.rs` | WebSocket server, client lifecycle, message dispatch |
+| `server.rs` | WebSocket server, two-phase auth gate (TOTP pairing / JWT auth), client lifecycle, message dispatch |
 | `pty_manager.rs` | Spawn Claude Code in a PTY, stream output, handle permissions |
 | `permission.rs` | Regex-based permission prompt detection, risk classification, config-driven auto-approve |
+| `session.rs` | Session lifecycle — pre/post file snapshots and execution summary builder |
+| `watcher.rs` | File snapshot, unified diff computation (`similar`), git-based diff (`git2`), real-time file watching (`notify`) |
+| `discovery.rs` | mDNS service broadcasting (`_codeck._tcp.local.`) for LAN auto-discovery |
 | `storage.rs` | SQLite persistence for paired devices, sessions, and projects |
 | `state.rs` | Shared application state (`AppState`) |
 
@@ -52,7 +55,14 @@ Start the daemon:
 cargo run -p codeck-daemon -- serve
 ```
 
-### CLI Flags
+### CLI Commands
+
+| Command | Description |
+|---------|-------------|
+| `serve` | Start the daemon (default if no command given) |
+| `pair` | Show a 6-digit pairing code for the mobile app |
+
+### Serve Flags
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -71,6 +81,16 @@ If no subcommand is given, `serve` is used by default:
 cargo run -p codeck-daemon
 ```
 
+### Pairing
+
+Generate a 6-digit TOTP code to pair a mobile device:
+
+```bash
+cargo run -p codeck-daemon -- pair --once
+```
+
+Without `--once`, the code refreshes every 30 seconds until you press Ctrl+C. The mobile app enters this code to establish a trusted connection and receives a JWT token for future authentication.
+
 ## Configuration
 
 On first run the daemon creates a config file at:
@@ -85,10 +105,11 @@ Key settings:
 host = "0.0.0.0"                  # Bind address
 port = 7878                        # WebSocket port
 enable_ble = true                  # BLE support (not yet implemented)
-enable_mdns = true                 # mDNS broadcast (not yet implemented)
+enable_mdns = true                 # mDNS LAN discovery broadcast
 permission_timeout_secs = 300      # Seconds to wait before auto-rejecting a permission
 project_paths = []                 # Registered project directories
 db_path = "~/.codeck/codeck.db"    # SQLite database path
+# totp_secret = "..."              # Auto-generated on first run; used for pairing codes
 ```
 
 ### Auto-Approve Rules
@@ -118,6 +139,18 @@ The daemon persists data in an SQLite database (default `~/.codeck/codeck.db`). 
 
 Session history and project listings are queryable from connected clients via `GetHistory` and `ListProjects` messages.
 
+## File Change Detection
+
+When a prompt is executed the daemon automatically tracks which files were changed:
+
+1. **Pre-snapshot** — Before spawning Claude Code, all text files in the project directory are read into memory (skipping `.git/`, `node_modules/`, `target/`, binary files, and files >1 MB).
+2. **Post-diff** — After Claude Code exits, a second snapshot is taken and compared against the first using `similar` to produce unified diffs.
+3. **Summary** — The resulting `ExecutionComplete` message includes a `files_changed` array with per-file change type (Created / Modified / Deleted), unified diff, and line counts.
+
+The session is persisted to SQLite with the full `FileChange` data (backward-compatible with older `Vec<String>` records).
+
+A git-based diff helper (`get_git_changes`) and a real-time file watcher (`start_watcher` with 500 ms debounce) are also available for future use.
+
 ## Testing with websocat
 
 Install [websocat](https://github.com/vi/websocat) and connect to the running daemon:
@@ -126,7 +159,27 @@ Install [websocat](https://github.com/vi/websocat) and connect to the running da
 websocat ws://127.0.0.1:7878
 ```
 
-On connect you will receive a `StatusUpdate` message. Below are example JSON messages you can send.
+### Authentication
+
+Connections must authenticate within 30 seconds. Unauthenticated messages receive an `AUTH_REQUIRED` error and the connection is closed.
+
+**Pair a new device** (get the code from `codeck-daemon pair --once`):
+
+```json
+{"type":"PairRequest","payload":{"code":"123456","device_name":"my-phone"}}
+```
+
+On success you receive a `PairResult` with a JWT token. Save this token for future connections.
+
+**Authenticate with an existing token:**
+
+```json
+{"type":"Authenticate","payload":{"token":"eyJ..."}}
+```
+
+On success you receive `AuthResult{success:true}` followed by a `StatusUpdate`. You can now send all other messages.
+
+### Messages (after auth)
 
 **Ping:**
 
@@ -189,7 +242,7 @@ When a prompt is detected the daemon first checks auto-approve rules from config
 cargo test --workspace
 ```
 
-The test suite covers protocol serialization, permission detection (including Claude Code-specific patterns), auto-approve rule matching, SQLite CRUD operations, and path resolution.
+The test suite covers cryptography (X25519 key exchange, TOTP generation/verification, JWT roundtrip), protocol serialization, permission detection (including Claude Code-specific patterns), auto-approve rule matching, file snapshot/diff computation, session summary building, SQLite CRUD operations, and path resolution.
 
 ## Logging
 

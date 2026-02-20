@@ -1,6 +1,7 @@
 use crate::pty_manager::PtyManager;
 use crate::state::{AppState, ClientHandle, ExecutionState};
-use anyhow::Result;
+use anyhow::{bail, Result};
+use codeck_core::crypto;
 use codeck_core::protocol::{ClientMessage, ProjectInfo, ServerMessage};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
@@ -35,18 +36,273 @@ pub async fn start_server(state: Arc<AppState>) -> Result<()> {
     }
 }
 
+// ── Auth phase ──────────────────────────────────────────────────
+
+type WsSink = futures_util::stream::SplitSink<
+    tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    Message,
+>;
+type WsStream = futures_util::stream::SplitStream<
+    tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+>;
+
+/// Send a ServerMessage directly to a ws_sink (used during auth phase
+/// before the channel-based writer task is created).
+async fn send_direct(sink: &mut WsSink, msg: &ServerMessage) -> Result<()> {
+    let json = serde_json::to_string(msg)?;
+    sink.send(Message::Text(json.into())).await?;
+    Ok(())
+}
+
+/// Two-phase auth: wait for PairRequest or Authenticate as the first
+/// message. Returns (client_uuid, device_id) on success.
+async fn auth_phase(
+    ws_stream: &mut WsStream,
+    ws_sink: &mut WsSink,
+    state: &Arc<AppState>,
+) -> Result<(Uuid, String)> {
+    // 30-second timeout for the auth phase
+    let auth_result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while let Some(msg) = ws_stream.next().await {
+            match msg {
+                Ok(Message::Text(text)) => {
+                    let text_str: &str = &text;
+                    match serde_json::from_str::<ClientMessage>(text_str) {
+                        Ok(ClientMessage::PairRequest { code, device_name }) => {
+                            return handle_pair_request(&code, &device_name, ws_sink, state).await;
+                        }
+                        Ok(ClientMessage::Authenticate { token }) => {
+                            return handle_authenticate(&token, ws_sink, state).await;
+                        }
+                        Ok(_) => {
+                            let _ = send_direct(
+                                ws_sink,
+                                &ServerMessage::Error {
+                                    code: "AUTH_REQUIRED".into(),
+                                    message: "Must authenticate or pair before sending messages"
+                                        .into(),
+                                },
+                            )
+                            .await;
+                            bail!("client sent non-auth message before authenticating");
+                        }
+                        Err(e) => {
+                            let _ = send_direct(
+                                ws_sink,
+                                &ServerMessage::Error {
+                                    code: "INVALID_MESSAGE".into(),
+                                    message: format!("Failed to parse message: {e}"),
+                                },
+                            )
+                            .await;
+                            bail!("invalid message during auth: {e}");
+                        }
+                    }
+                }
+                Ok(Message::Close(_)) => bail!("client disconnected during auth"),
+                Ok(Message::Ping(_)) => {} // auto-handled by tungstenite
+                Err(e) => bail!("websocket error during auth: {e}"),
+                _ => {} // ignore binary, pong
+            }
+        }
+        bail!("connection closed before auth completed")
+    })
+    .await;
+
+    match auth_result {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = send_direct(
+                ws_sink,
+                &ServerMessage::Error {
+                    code: "AUTH_TIMEOUT".into(),
+                    message: "Authentication timeout (30s)".into(),
+                },
+            )
+            .await;
+            bail!("auth phase timed out");
+        }
+    }
+}
+
+async fn handle_pair_request(
+    code: &str,
+    device_name: &str,
+    ws_sink: &mut WsSink,
+    state: &Arc<AppState>,
+) -> Result<(Uuid, String)> {
+    let totp_secret = match &state.config.totp_secret {
+        Some(s) => s.clone(),
+        None => {
+            let _ = send_direct(
+                ws_sink,
+                &ServerMessage::PairResult {
+                    success: false,
+                    token: None,
+                    message: "Pairing not configured on daemon".into(),
+                },
+            )
+            .await;
+            bail!("TOTP secret not configured");
+        }
+    };
+
+    if !crypto::verify_totp_code(&totp_secret, code) {
+        let _ = send_direct(
+            ws_sink,
+            &ServerMessage::PairResult {
+                success: false,
+                token: None,
+                message: "Invalid pairing code".into(),
+            },
+        )
+        .await;
+        bail!("invalid TOTP code");
+    }
+
+    // Generate device identity
+    let device_id = Uuid::new_v4().to_string();
+    let jwt_secret = crypto::generate_jwt_secret();
+    let token = crypto::create_jwt(&device_id, device_name, &jwt_secret)?;
+
+    // Persist paired device
+    if let Err(e) =
+        state
+            .storage
+            .save_paired_device(&device_id, device_name, &[], &jwt_secret)
+    {
+        tracing::error!("failed to save paired device: {e}");
+        let _ = send_direct(
+            ws_sink,
+            &ServerMessage::PairResult {
+                success: false,
+                token: None,
+                message: "Internal error saving device".into(),
+            },
+        )
+        .await;
+        bail!("storage error: {e}");
+    }
+
+    tracing::info!(device_id, device_name, "device paired successfully");
+
+    let _ = send_direct(
+        ws_sink,
+        &ServerMessage::PairResult {
+            success: true,
+            token: Some(token),
+            message: format!("Paired with {device_name}"),
+        },
+    )
+    .await;
+
+    Ok((Uuid::new_v4(), device_id))
+}
+
+async fn handle_authenticate(
+    token: &str,
+    ws_sink: &mut WsSink,
+    state: &Arc<AppState>,
+) -> Result<(Uuid, String)> {
+    // Peek at the device_id without verifying signature
+    let device_id = match crypto::peek_jwt_device_id(token) {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = send_direct(
+                ws_sink,
+                &ServerMessage::AuthResult {
+                    success: false,
+                    message: "Invalid token format".into(),
+                },
+            )
+            .await;
+            bail!("failed to peek JWT device_id: {e}");
+        }
+    };
+
+    // Look up device in DB
+    let device = match state.storage.get_paired_device(&device_id) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            let _ = send_direct(
+                ws_sink,
+                &ServerMessage::AuthResult {
+                    success: false,
+                    message: "Unknown device — please pair again".into(),
+                },
+            )
+            .await;
+            bail!("device {device_id} not found in database");
+        }
+        Err(e) => {
+            let _ = send_direct(
+                ws_sink,
+                &ServerMessage::AuthResult {
+                    success: false,
+                    message: "Internal error".into(),
+                },
+            )
+            .await;
+            bail!("storage error looking up device: {e}");
+        }
+    };
+
+    // Verify the JWT with the per-device secret
+    if let Err(e) = crypto::verify_jwt(token, &device.jwt_secret) {
+        let _ = send_direct(
+            ws_sink,
+            &ServerMessage::AuthResult {
+                success: false,
+                message: "Invalid or expired token — please pair again".into(),
+            },
+        )
+        .await;
+        bail!("JWT verification failed for device {device_id}: {e}");
+    }
+
+    // Update last seen
+    let _ = state.storage.update_device_last_seen(&device_id);
+
+    tracing::info!(
+        device_id,
+        device_name = device.device_name,
+        "device authenticated"
+    );
+
+    let _ = send_direct(
+        ws_sink,
+        &ServerMessage::AuthResult {
+            success: true,
+            message: "Authenticated".into(),
+        },
+    )
+    .await;
+
+    Ok((Uuid::new_v4(), device_id))
+}
+
+// ── Client handler (post-auth) ─────────────────────────────────
+
 /// Handle a single WebSocket client connection
 async fn handle_client(
     ws_stream: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     state: Arc<AppState>,
 ) -> Result<()> {
-    let client_id = Uuid::new_v4();
     let (mut ws_sink, mut ws_stream) = ws_stream.split();
 
-    // Create channel for sending messages to this client
+    // ── Auth gate ───────────────────────────────────────────────
+    let (client_id, device_id) = match auth_phase(&mut ws_stream, &mut ws_sink, &state).await {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!("auth failed: {e}");
+            let _ = ws_sink.close().await;
+            return Ok(());
+        }
+    };
+
+    // ── Post-auth: set up channel + writer task ─────────────────
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMessage>();
 
-    // Register client
     {
         let mut clients = state.connected_clients.write().await;
         clients.insert(
@@ -54,10 +310,11 @@ async fn handle_client(
             ClientHandle {
                 id: client_id,
                 tx: tx.clone(),
+                device_id: Some(device_id.clone()),
             },
         );
     }
-    tracing::info!(client_id = %client_id, "client registered");
+    tracing::info!(client_id = %client_id, device_id, "client registered");
 
     // Send initial status update
     let status = state.status().await;
@@ -112,7 +369,6 @@ async fn handle_client(
                 break;
             }
             Ok(Message::Ping(data)) => {
-                // tokio-tungstenite auto-responds to pings, but log it
                 tracing::debug!(client_id = %client_id, "ping received, len={}", data.len());
             }
             Err(e) => {
@@ -150,24 +406,10 @@ async fn handle_message(
             });
         }
 
-        ClientMessage::Authenticate { token: _ } => {
-            // MVP: accept all connections
-            let _ = tx.send(ServerMessage::AuthResult {
-                success: true,
-                message: "Authenticated (MVP: no auth)".to_string(),
-            });
-        }
-
-        ClientMessage::PairRequest {
-            code: _,
-            device_name,
-        } => {
-            // MVP: accept all pairing requests
-            tracing::info!("pairing request from device: {device_name}");
-            let _ = tx.send(ServerMessage::PairResult {
-                success: true,
-                token: Some("mvp-dummy-token".to_string()),
-                message: format!("Paired with {device_name}"),
+        ClientMessage::Authenticate { .. } | ClientMessage::PairRequest { .. } => {
+            let _ = tx.send(ServerMessage::Error {
+                code: "ALREADY_AUTHENTICATED".into(),
+                message: "Already authenticated".into(),
             });
         }
 

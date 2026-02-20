@@ -32,6 +32,8 @@ pub struct DaemonConfig {
     pub project_paths: Vec<String>,
     #[serde(default = "default_db_path")]
     pub db_path: String,
+    #[serde(default)]
+    pub totp_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +99,7 @@ impl Default for DaemonConfig {
             permission_timeout_secs: default_permission_timeout(),
             project_paths: Vec::new(),
             db_path: default_db_path(),
+            totp_secret: None,
         }
     }
 }

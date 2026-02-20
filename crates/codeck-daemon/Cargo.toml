@@ -43,5 +43,23 @@ glob-match = "0.2"
 # Home directory resolution
 dirs = "6"
 
+# File watching
+notify = "7"
+
+# Diff computation
+similar = "2"
+
+# Git integration
+git2 = "0.19"
+
+# mDNS service discovery
+mdns-sd = "0.11"
+
+# Hostname
+hostname = "0.4"
+
 # Misc
 futures-util = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,7 @@
 use crate::permission::{self, PermissionInfo};
+use crate::session::Session;
 use crate::state::AppState;
+use crate::watcher;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use codeck_core::protocol::{
@@ -7,6 +9,7 @@ use codeck_core::protocol::{
 };
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -46,6 +49,23 @@ impl PtyManager {
             working_dir = %working_dir,
             "spawning claude"
         );
+
+        // Take pre-execution file snapshot
+        let project_path = PathBuf::from(&working_dir);
+        let mut session = Session::new(session_id, prompt.clone(), project_path.clone());
+
+        let snap_path = project_path.clone();
+        match tokio::task::spawn_blocking(move || watcher::snapshot_directory(&snap_path)).await {
+            Ok(Ok(snapshot)) => {
+                session.set_pre_snapshot(snapshot);
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(session_id = %session_id, "pre-snapshot failed: {e}");
+            }
+            Err(e) => {
+                tracing::warn!(session_id = %session_id, "pre-snapshot task panicked: {e}");
+            }
+        }
 
         // Spawn Claude in a PTY
         let pty_system = NativePtySystem::default();
@@ -104,14 +124,12 @@ impl PtyManager {
                     drop(pair.master);
                     let _ = reader_handle.await;
 
-                    return Ok(ExecutionSummary {
-                        session_id,
-                        prompt,
-                        files_changed: vec![],
-                        duration_ms: start.elapsed().as_millis() as u64,
-                        success: false,
-                        summary: "Cancelled by user".to_string(),
-                    });
+                    let mut summary = Session::build_summary(
+                        session_id, prompt, vec![],
+                        start.elapsed().as_millis() as u64, false,
+                    );
+                    summary.summary = "Cancelled by user".to_string();
+                    return Ok(summary);
                 }
 
                 // Receive output chunks
@@ -174,17 +192,38 @@ impl PtyManager {
             "execution complete"
         );
 
-        let summary = ExecutionSummary {
-            session_id,
-            prompt: prompt.clone(),
-            files_changed: vec![],
-            duration_ms,
-            success: true,
-            summary: format!(
-                "Completed in {:.1}s",
-                duration_ms as f64 / 1000.0
-            ),
+        // Compute file changes by diffing pre-snapshot against current state
+        let files_changed = match tokio::task::spawn_blocking(move || {
+            session.compute_file_changes()
+        })
+        .await
+        {
+            Ok(Ok(changes)) => {
+                tracing::info!(
+                    session_id = %session_id,
+                    files = changes.len(),
+                    "file changes computed"
+                );
+                changes
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(session_id = %session_id, "diff computation failed: {e}");
+                vec![]
+            }
+            Err(e) => {
+                tracing::warn!(session_id = %session_id, "diff task panicked: {e}");
+                vec![]
+            }
         };
+
+        // Build summary (session was moved into spawn_blocking, build inline)
+        let summary = Session::build_summary(
+            session_id,
+            prompt.clone(),
+            files_changed.clone(),
+            duration_ms,
+            true,
+        );
 
         // Persist session to storage
         if let Err(e) = self.state.storage.save_session(
@@ -192,7 +231,7 @@ impl PtyManager {
             &working_dir,
             &prompt,
             Some(&output_buffer),
-            &[],
+            &files_changed,
             true,
             duration_ms,
         ) {

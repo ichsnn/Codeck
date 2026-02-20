@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub struct ClientHandle {
     pub id: Uuid,
     pub tx: mpsc::UnboundedSender<ServerMessage>,
+    pub device_id: Option<String>,
 }
 
 /// Tracks a pending permission request waiting for a response

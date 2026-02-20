@@ -11,3 +11,10 @@ chrono.workspace = true
 uuid.workspace = true
 toml = "0.8"
 dirs = "6"
+
+# Crypto
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+jsonwebtoken = "9"
+totp-rs = { version = "5", features = ["gen_secret"] }
+base64 = "0.22"

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use codeck_core::protocol::{ProjectInfo, SessionRecord};
+use codeck_core::protocol::{FileChange, ProjectInfo, SessionRecord};
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -149,7 +149,7 @@ impl Storage {
         project_path: &str,
         prompt: &str,
         output: Option<&str>,
-        files_changed: &[String],
+        files_changed: &[FileChange],
         success: bool,
         duration_ms: u64,
     ) -> Result<()> {
@@ -208,8 +208,17 @@ impl Storage {
             let success: bool = row.get(4)?;
 
             let files_changed = files_json
-                .and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok())
-                .map(|v| v.len() as u32)
+                .map(|j| {
+                    // Try new format (Vec<FileChange>) first
+                    if let Ok(changes) = serde_json::from_str::<Vec<FileChange>>(&j) {
+                        return changes.len() as u32;
+                    }
+                    // Fall back to old format (Vec<String>)
+                    if let Ok(strings) = serde_json::from_str::<Vec<String>>(&j) {
+                        return strings.len() as u32;
+                    }
+                    0
+                })
                 .unwrap_or(0);
 
             Ok(SessionRecord {
@@ -313,6 +322,7 @@ fn parse_datetime(s: &str) -> DateTime<Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codeck_core::protocol::ChangeType;
 
     #[test]
     fn tables_created() {
@@ -370,7 +380,13 @@ mod tests {
                 "/project",
                 "add feature",
                 Some("output..."),
-                &["src/main.rs".to_string()],
+                &[FileChange {
+                    path: "src/main.rs".into(),
+                    change_type: ChangeType::Modified,
+                    diff: None,
+                    lines_added: 5,
+                    lines_removed: 2,
+                }],
                 true,
                 3000,
             )
