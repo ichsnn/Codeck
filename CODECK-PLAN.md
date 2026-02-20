@@ -1,13 +1,13 @@
-# CodeBridge — Implementation Plan for Claude Code
+# Codeck — Implementation Plan for Claude Code
 
-> **Dokumen ini adalah instruksi lengkap untuk Claude Code agar bisa membangun aplikasi CodeBridge dari nol.**
+> **Dokumen ini adalah instruksi lengkap untuk Claude Code agar bisa membangun aplikasi codeck dari nol.**
 > Copy-paste seluruh dokumen ini sebagai prompt awal, atau gunakan sebagai CLAUDE.md di root project.
 
 ---
 
 ## 📋 Project Overview
 
-**CodeBridge** adalah remote controller untuk Claude Code. Aplikasi ini memungkinkan user mengirim prompt dari HP (mobile), menjalankannya di PC/Laptop yang menjalankan Claude Code, dan meng-approve/reject hasil — semua tanpa harus stay di depan komputer.
+**Codeck** adalah remote controller untuk Claude Code. Aplikasi ini memungkinkan user mengirim prompt dari HP (mobile), menjalankannya di PC/Laptop yang menjalankan Claude Code, dan meng-approve/reject hasil — semua tanpa harus stay di depan komputer.
 
 ### Arsitektur Utama
 
@@ -47,13 +47,13 @@
 Buat Cargo workspace dengan struktur berikut:
 
 ```
-codebridge/
+codeck/
 ├── Cargo.toml                        # Workspace manifest
 ├── README.md
 ├── .gitignore
 │
 ├── crates/
-│   ├── codebridge-core/              # Shared library
+│   ├── codeck-core/              # Shared library
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs                # Re-exports
@@ -61,7 +61,7 @@ codebridge/
 │   │       ├── crypto.rs             # X25519, JWT, TOTP
 │   │       └── config.rs             # Shared configuration types
 │   │
-│   ├── codebridge-daemon/            # Relay daemon binary
+│   ├── codeck-daemon/            # Relay daemon binary
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── main.rs               # CLI entry (clap)
@@ -74,7 +74,7 @@ codebridge/
 │   │       ├── session.rs            # Session management
 │   │       └── storage.rs            # SQLite persistence
 │   │
-│   └── codebridge-mobile-ffi/        # FFI for Flutter
+│   └── codeck-mobile-ffi/        # FFI for Flutter
 │       ├── Cargo.toml
 │       └── src/
 │           └── lib.rs                # flutter_rust_bridge exports
@@ -90,7 +90,7 @@ codebridge/
 
 ---
 
-## 🚀 PHASE 1: Rust Core Library (`codebridge-core`)
+## 🚀 PHASE 1: Rust Core Library (`codeck-core`)
 
 > Ini adalah foundation. Semua tipe data, protocol, dan cryptography didefinisikan di sini.
 
@@ -100,9 +100,9 @@ codebridge/
 [workspace]
 resolver = "2"
 members = [
-    "crates/codebridge-core",
-    "crates/codebridge-daemon",
-    "crates/codebridge-mobile-ffi",
+    "crates/codeck-core",
+    "crates/codeck-daemon",
+    "crates/codeck-mobile-ffi",
 ]
 
 [workspace.package]
@@ -120,11 +120,11 @@ anyhow = "1"
 thiserror = "2"
 ```
 
-### 1.2 `codebridge-core/Cargo.toml`
+### 1.2 `codeck-core/Cargo.toml`
 
 ```toml
 [package]
-name = "codebridge-core"
+name = "codeck-core"
 version.workspace = true
 edition.workspace = true
 
@@ -146,7 +146,7 @@ base64 = "0.22"
 Definisikan semua message types yang digunakan antara mobile dan daemon.
 
 ```rust
-// crates/codebridge-core/src/protocol.rs
+// crates/codeck-core/src/protocol.rs
 
 use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
@@ -332,7 +332,7 @@ pub struct DaemonStatus {
 ### 1.4 `crypto.rs` — Security
 
 ```rust
-// crates/codebridge-core/src/crypto.rs
+// crates/codeck-core/src/crypto.rs
 
 // Implementasikan:
 // 1. generate_keypair() -> (StaticSecret, PublicKey) menggunakan x25519-dalek
@@ -352,7 +352,7 @@ pub struct DaemonStatus {
 ### 1.5 `config.rs` — Configuration Types
 
 ```rust
-// crates/codebridge-core/src/config.rs
+// crates/codeck-core/src/config.rs
 
 // Definisikan:
 // 1. DaemonConfig struct:
@@ -363,37 +363,37 @@ pub struct DaemonStatus {
 //    - auto_approve_rules: Vec<AutoApproveRule>
 //    - permission_timeout_secs: u64 (default 300)
 //    - project_paths: Vec<String>
-//    - db_path: String (default "~/.codebridge/codebridge.db")
+//    - db_path: String (default "~/.codeck/codeck.db")
 //
 // 2. AutoApproveRule struct:
 //    - pattern: String (glob pattern for file/command)
 //    - action: ApproveAction (Allow/Deny)
 //    - risk_level_max: RiskLevel
 //
-// 3. Implementasi load/save config dari TOML file (~/.codebridge/config.toml)
+// 3. Implementasi load/save config dari TOML file (~/.codeck/config.toml)
 //    Gunakan crate `toml` dan `dirs` untuk home directory
 ```
 
 ---
 
-## 🚀 PHASE 2: Relay Daemon (`codebridge-daemon`)
+## 🚀 PHASE 2: Relay Daemon (`codeck-daemon`)
 
 > Ini adalah core application — background service di PC yang menjembatani mobile dan Claude Code.
 
-### 2.1 `codebridge-daemon/Cargo.toml`
+### 2.1 `codeck-daemon/Cargo.toml`
 
 ```toml
 [package]
-name = "codebridge-daemon"
+name = "codeck-daemon"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "codebridge"
+name = "codeck"
 path = "src/main.rs"
 
 [dependencies]
-codebridge-core = { path = "../codebridge-core" }
+codeck-core = { path = "../codeck-core" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -443,34 +443,34 @@ futures-util = "0.3"
 ### 2.2 `main.rs` — CLI Entry Point
 
 ```rust
-// crates/codebridge-daemon/src/main.rs
+// crates/codeck-daemon/src/main.rs
 
 // Gunakan clap derive untuk CLI:
 //
 // Commands:
-//   codebridge serve [--port 7878] [--no-ble] [--no-mdns] [--project <path>]
+//   codeck serve [--port 7878] [--no-ble] [--no-mdns] [--project <path>]
 //     → Start daemon. Print banner, listen connections.
 //
-//   codebridge pair --show-code
+//   codeck pair --show-code
 //     → Generate dan tampilkan pairing code di terminal.
 //
-//   codebridge status
+//   codeck status
 //     → Tampilkan daemon status (running/stopped, connected devices, active project).
 //
-//   codebridge config [--set key=value] [--get key] [--list]
+//   codeck config [--set key=value] [--get key] [--list]
 //     → Manage configuration.
 //
-//   codebridge projects [add <path>] [remove <path>] [list]
+//   codeck projects [add <path>] [remove <path>] [list]
 //     → Manage project directories.
 //
 // Flow untuk `serve`:
-// 1. Load config dari ~/.codebridge/config.toml (buat default jika tidak ada)
+// 1. Load config dari ~/.codeck/config.toml (buat default jika tidak ada)
 // 2. Init SQLite database
 // 3. Print banner:
-//    "🦀 CodeBridge Daemon v0.1.0"
+//    "🦀 codeck Daemon v0.1.0"
 //    "📡 WebSocket listening on wss://0.0.0.0:7878"
 //    "🔵 BLE GATT peripheral active" (jika enabled)
-//    "📢 mDNS broadcasting: codebridge._ws._tcp.local"
+//    "📢 mDNS broadcasting: codeck._ws._tcp.local"
 //    "⏳ Waiting for mobile client..."
 // 4. Spawn tasks: WebSocket server, BLE server, mDNS advertiser
 // 5. Await shutdown signal (Ctrl+C)
@@ -479,7 +479,7 @@ futures-util = "0.3"
 ### 2.3 `server.rs` — WebSocket Server
 
 ```rust
-// crates/codebridge-daemon/src/server.rs
+// crates/codeck-daemon/src/server.rs
 
 // Implementasi WebSocket server:
 //
@@ -522,7 +522,7 @@ futures-util = "0.3"
 ### 2.4 `pty_manager.rs` — Claude Code Process Management ⭐ CRITICAL
 
 ```rust
-// crates/codebridge-daemon/src/pty_manager.rs
+// crates/codeck-daemon/src/pty_manager.rs
 
 // Ini adalah komponen PALING PENTING. Mengelola spawn dan interaksi dengan Claude Code CLI.
 //
@@ -569,7 +569,7 @@ futures-util = "0.3"
 ### 2.5 `permission.rs` — Permission Detection
 
 ```rust
-// crates/codebridge-daemon/src/permission.rs
+// crates/codeck-daemon/src/permission.rs
 
 // Detect ketika Claude Code meminta permission dari terminal output.
 //
@@ -605,7 +605,7 @@ futures-util = "0.3"
 ### 2.6 `watcher.rs` — File Change Detection
 
 ```rust
-// crates/codebridge-daemon/src/watcher.rs
+// crates/codeck-daemon/src/watcher.rs
 
 // Monitor file changes di project workspace dan compute diffs.
 //
@@ -638,12 +638,12 @@ futures-util = "0.3"
 ### 2.7 `discovery.rs` — mDNS Service Broadcasting
 
 ```rust
-// crates/codebridge-daemon/src/discovery.rs
+// crates/codeck-daemon/src/discovery.rs
 
 // Broadcast daemon sebagai mDNS service agar mobile bisa auto-discover.
 //
 // 1. async fn start_mdns_broadcast(port: u16) -> Result<()>
-//    - Service type: "_codebridge._tcp.local."
+//    - Service type: "_codeck._tcp.local."
 //    - Service name: hostname dari PC
 //    - Port: config.port
 //    - TXT records:
@@ -653,7 +653,7 @@ futures-util = "0.3"
 //    - Register service, keep alive
 //
 // 2. Gunakan mdns-sd crate:
-//    - ServiceDaemon::new(ServiceType::new("_codebridge", "_tcp"))
+//    - ServiceDaemon::new(ServiceType::new("_codeck", "_tcp"))
 //    - Register service info
 //    - Daemon runs in background
 ```
@@ -661,7 +661,7 @@ futures-util = "0.3"
 ### 2.8 `ble.rs` — Bluetooth Low Energy
 
 ```rust
-// crates/codebridge-daemon/src/ble.rs
+// crates/codeck-daemon/src/ble.rs
 
 // BLE GATT peripheral mode (daemon sebagai server).
 // Ini adalah FALLBACK jika Wi-Fi tidak tersedia.
@@ -696,10 +696,10 @@ futures-util = "0.3"
 ### 2.9 `storage.rs` — SQLite Persistence
 
 ```rust
-// crates/codebridge-daemon/src/storage.rs
+// crates/codeck-daemon/src/storage.rs
 
 // SQLite database untuk persist data.
-// DB path: ~/.codebridge/codebridge.db
+// DB path: ~/.codeck/codeck.db
 //
 // Tables:
 //
@@ -743,7 +743,7 @@ futures-util = "0.3"
 ### 2.10 `session.rs` — Session Management
 
 ```rust
-// crates/codebridge-daemon/src/session.rs
+// crates/codeck-daemon/src/session.rs
 
 // Manage lifecycle dari sebuah prompt execution session.
 //
@@ -780,7 +780,7 @@ futures-util = "0.3"
 
 ```yaml
 # mobile/pubspec.yaml
-name: codebridge_mobile
+name: codeck_mobile
 description: Remote controller for Claude Code
 
 dependencies:
@@ -873,14 +873,14 @@ lib/
 
 ---
 
-## 🚀 PHASE 4: Mobile FFI (`codebridge-mobile-ffi`)
+## 🚀 PHASE 4: Mobile FFI (`codeck-mobile-ffi`)
 
 > Shared Rust core yang di-compile ke native library dan dipanggil dari Flutter.
 
 ```rust
-// crates/codebridge-mobile-ffi/src/lib.rs
+// crates/codeck-mobile-ffi/src/lib.rs
 
-// Expose fungsi-fungsi dari codebridge-core ke Flutter via flutter_rust_bridge:
+// Expose fungsi-fungsi dari codeck-core ke Flutter via flutter_rust_bridge:
 //
 // 1. fn encrypt_message(msg: &str, shared_secret: &[u8]) -> Vec<u8>
 // 2. fn decrypt_message(data: &[u8], shared_secret: &[u8]) -> String
@@ -950,13 +950,13 @@ Error categories:
 ```bash
 # Clone & setup
 git clone <repo>
-cd codebridge
+cd codeck
 
 # Build daemon
-cargo build -p codebridge-daemon
+cargo build -p codeck-daemon
 
 # Run daemon
-cargo run -p codebridge-daemon -- serve --port 7878
+cargo run -p codeck-daemon -- serve --port 7878
 
 # Test with websocat
 websocat ws://localhost:7878
@@ -965,8 +965,8 @@ websocat ws://localhost:7878
 cargo test --workspace
 
 # Build release
-cargo build --release -p codebridge-daemon
-# Binary di: target/release/codebridge
+cargo build --release -p codeck-daemon
+# Binary di: target/release/codeck
 
 # Flutter app
 cd mobile
@@ -988,7 +988,7 @@ cargo build --release --target aarch64-apple-darwin
 cargo build --release --target x86_64-pc-windows-msvc
 
 # Install globally
-cargo install --path crates/codebridge-daemon
+cargo install --path crates/codeck-daemon
 ```
 
 ---
@@ -1000,7 +1000,7 @@ Kerjakan dalam urutan berikut. Setiap phase harus bisa di-test sebelum lanjut ke
 ### MVP (Phase 1-2): Daemon + WebSocket
 
 ```
-Priority 1: codebridge-core (protocol.rs + config.rs)
+Priority 1: codeck-core (protocol.rs + config.rs)
 Priority 2: daemon main.rs + server.rs (WebSocket basic)
 Priority 3: pty_manager.rs (spawn Claude Code, stream output)
 Priority 4: permission.rs (detect & relay permission)
@@ -1017,7 +1017,7 @@ Priority 9: crypto.rs (auth, pairing)
 Priority 10: Flutter mobile app (basic)
 Priority 11: Flutter rich UI (diff view, file tree)
 Priority 12: BLE support (ble.rs)
-Priority 13: Mobile FFI (codebridge-mobile-ffi)
+Priority 13: Mobile FFI (codeck-mobile-ffi)
 Priority 14: Auto-approve rules
 Priority 15: Multi-device support
 ```
@@ -1038,6 +1038,6 @@ Priority 15: Multi-device support
 
 6. **Error handling**: Gunakan `anyhow` untuk application errors, `thiserror` untuk library errors di core.
 
-7. **Jangan hardcode paths**: Gunakan `dirs` crate untuk resolve home directory. Config di `~/.codebridge/`.
+7. **Jangan hardcode paths**: Gunakan `dirs` crate untuk resolve home directory. Config di `~/.codeck/`.
 
 8. **Cargo workspace**: Pastikan semua shared dependencies ada di workspace level untuk consistency.
