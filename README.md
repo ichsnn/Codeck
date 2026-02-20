@@ -6,6 +6,7 @@ Remote controller for [Claude Code](https://docs.anthropic.com/en/docs/claude-co
 
 - **Rust** toolchain (1.75+) — install via [rustup](https://rustup.rs/)
 - **Claude Code CLI** installed and available in `PATH`
+- **Flutter** SDK (3.16+) — install via [flutter.dev](https://flutter.dev/docs/get-started/install) (for mobile app)
 
 ## Project Structure
 
@@ -17,12 +18,21 @@ codeck/
 │   └── codeck-daemon/          # Relay daemon (library + binary)
 │       ├── src/
 │       └── tests/              # Integration tests
+├── mobile/                     # Flutter mobile app
+│   ├── pubspec.yaml
+│   └── lib/
+│       ├── models/             # Protocol types (mirrors codeck-core)
+│       ├── services/           # WebSocket client, auth persistence
+│       ├── providers/          # Riverpod state management
+│       ├── screens/            # Discovery, Home, Output screens
+│       └── widgets/            # Reusable UI components
 └── scripts/
     └── test_with_websocat.sh   # Manual testing script
 ```
 
-- **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), cryptography primitives (`crypto.rs`), and shared types used by both daemon and future mobile FFI.
+- **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), cryptography primitives (`crypto.rs`), and shared types used by both daemon and mobile app.
 - **codeck-daemon** — Background service that listens for WebSocket connections, authenticates clients via TOTP pairing + JWT, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, broadcasts itself via mDNS, and persists session history to SQLite. Exposes a library (`codeck_daemon`) for integration testing alongside the `codeck-daemon` binary.
+- **mobile** — Flutter app that connects to the daemon over WebSocket. Supports TOTP pairing, live output streaming, and permission approval from a phone.
 
 ### Daemon Modules
 
@@ -37,7 +47,26 @@ codeck/
 | `storage.rs` | SQLite persistence for paired devices, sessions, and projects |
 | `state.rs` | Shared application state (`AppState`) with cancellation token for graceful shutdown |
 
+### Mobile App Modules
+
+| Module | Description |
+|--------|-------------|
+| `models/protocol.dart` | All message types mirroring Rust's `protocol.rs` (sealed classes, `fromJson`/`toJson`) |
+| `services/ws_client.dart` | WebSocket client with state machine, auto-reconnect (exponential backoff), heartbeat |
+| `services/auth_service.dart` | JWT token and connection info persistence via SharedPreferences |
+| `providers/connection_provider.dart` | Riverpod providers for WsClient singleton, connection state stream, server message stream |
+| `providers/daemon_provider.dart` | Daemon status and project list state, auto-updated from server messages |
+| `providers/execution_provider.dart` | Execution state tracking (output chunks, pending permissions, completion summary) |
+| `screens/discovery_screen.dart` | Manual IP/port entry, auto-auth with saved token, TOTP pairing code input |
+| `screens/home_screen.dart` | Daemon status card, prompt text input, send button |
+| `screens/output_screen.dart` | Live streaming output, cancel button, permission dialog, completion bar |
+| `widgets/connection_badge.dart` | Green/red/orange dot with connection state label |
+| `widgets/permission_dialog.dart` | Risk-colored modal bottom sheet with Approve/Reject buttons |
+| `widgets/output_tile.dart` | Monospace color-coded output chunk (by ChunkType) |
+
 ## Build
+
+### Daemon (Rust)
 
 ```bash
 cargo build --workspace
@@ -50,6 +79,15 @@ cargo build --release -p codeck-daemon
 ```
 
 The binary is output to `target/release/codeck-daemon` (or `codeck-daemon.exe` on Windows).
+
+### Mobile App (Flutter)
+
+```bash
+cd mobile
+flutter pub get
+flutter build apk --debug    # Android
+flutter build ios --debug     # iOS (macOS only)
+```
 
 ## Run
 
@@ -142,6 +180,44 @@ cargo run -p codeck-daemon -- projects add .
 # Remove a project
 cargo run -p codeck-daemon -- projects remove /absolute/path/to/project
 ```
+
+## Mobile App
+
+### Quick Start
+
+1. Start the daemon on your PC:
+   ```bash
+   cargo run -p codeck-daemon -- serve
+   ```
+
+2. Get a pairing code:
+   ```bash
+   cargo run -p codeck-daemon -- pair --once
+   ```
+
+3. Launch the mobile app:
+   ```bash
+   cd mobile && flutter run
+   ```
+
+4. In the app, enter your PC's LAN IP address (e.g. `192.168.1.100`) and port `7878`, then tap **Connect**.
+
+5. Enter the 6-digit pairing code from step 2 and tap **Pair**.
+
+6. Type a prompt and tap **Send** — output streams in real-time. Permission requests appear as a modal bottom sheet with Approve/Reject buttons.
+
+### Connection Flow
+
+```
+DiscoveryScreen                HomeScreen              OutputScreen
+┌──────────────┐   pair/auth   ┌────────────┐  send    ┌─────────────┐
+│ IP + Port    │──────────────>│ Status     │─────────>│ Live output │
+│ Pairing code │               │ Prompt bar │          │ Permissions │
+└──────────────┘               └────────────┘          │ Summary     │
+                                                       └─────────────┘
+```
+
+The app saves the JWT token and connection details locally. On subsequent launches it auto-connects and re-authenticates without requiring a new pairing code. If the connection drops, the WebSocket client reconnects automatically with exponential backoff (1s, 2s, 4s, ... capped at 30s).
 
 ## Configuration
 
@@ -286,6 +362,16 @@ cargo test -p codeck-daemon --test integration_test -- --ignored
 | `test_already_authenticated_error` | Re-pairing after auth returns `ALREADY_AUTHENTICATED` |
 | `test_cancel_when_not_running` | `CancelExecution` with no active run returns `NOT_RUNNING` |
 | `test_multiple_clients` | Two clients pair and ping independently |
+
+### Flutter Tests (28 tests)
+
+Protocol model tests verifying JSON serialization/deserialization roundtrips against the Rust serde format:
+
+```bash
+cd mobile && flutter test
+```
+
+Covers all 9 `ClientMessage` variants (serialization), all 11 `ServerMessage` variants (deserialization), `ChangeType` serde including the `Renamed` map variant, and full JSON encode/decode roundtrips.
 
 ### Manual Testing with websocat
 
