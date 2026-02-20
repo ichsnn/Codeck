@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'providers/connection_provider.dart';
 import 'screens/discovery_screen.dart';
-import 'screens/home_screen.dart';
+import 'screens/main_shell.dart';
 import 'services/ws_client.dart' show WsConnectionState;
 
 void main() async {
@@ -78,7 +78,7 @@ class _CodeckAppState extends ConsumerState<CodeckApp> {
         ),
       ),
       home: (isConnected || auth.hasSavedConnection)
-          ? const HomeScreen()
+          ? const MainShell()
           : const DiscoveryScreen(),
     );
   }

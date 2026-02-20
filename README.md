@@ -22,9 +22,9 @@ codeck/
 │   ├── pubspec.yaml
 │   └── lib/
 │       ├── models/             # Protocol types (mirrors codeck-core)
-│       ├── services/           # WebSocket client, auth persistence
+│       ├── services/           # WebSocket client, auth, settings persistence
 │       ├── providers/          # Riverpod state management
-│       ├── screens/            # Discovery, Home, Output screens
+│       ├── screens/            # Discovery, MainShell (tabs), Output, Diff screens
 │       └── widgets/            # Reusable UI components
 └── scripts/
     └── test_with_websocat.sh   # Manual testing script
@@ -32,7 +32,7 @@ codeck/
 
 - **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), cryptography primitives (`crypto.rs`), and shared types used by both daemon and mobile app.
 - **codeck-daemon** — Background service that listens for WebSocket connections, authenticates clients via TOTP pairing + JWT, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, broadcasts itself via mDNS, and persists session history to SQLite. Exposes a library (`codeck_daemon`) for integration testing alongside the `codeck-daemon` binary.
-- **mobile** — Flutter app that connects to the daemon over WebSocket. Supports TOTP pairing, live output streaming, and permission approval from a phone.
+- **mobile** — Flutter app that connects to the daemon over WebSocket. Supports TOTP pairing, live output streaming, permission approval (with optional auto-approve), session history, project switching, and settings management — all from a phone.
 
 ### Daemon Modules
 
@@ -54,12 +54,18 @@ codeck/
 | `models/protocol.dart` | All message types mirroring Rust's `protocol.rs` (sealed classes, `fromJson`/`toJson`) |
 | `services/ws_client.dart` | WebSocket client with state machine, auto-reconnect (exponential backoff), heartbeat |
 | `services/auth_service.dart` | JWT token and connection info persistence via SharedPreferences |
-| `providers/connection_provider.dart` | Riverpod providers for WsClient singleton, connection state stream, server message stream |
-| `providers/daemon_provider.dart` | Daemon status and project list state, auto-updated from server messages |
-| `providers/execution_provider.dart` | Execution state tracking (output chunks, pending permissions, completion summary) |
+| `services/settings_service.dart` | User preferences (auto-approve toggles) via SharedPreferences |
+| `providers/connection_provider.dart` | Riverpod providers for WsClient, AuthService, SettingsService singletons; connection state and server message streams |
+| `providers/daemon_provider.dart` | Daemon status, project list, and session history state — auto-updated from server messages |
+| `providers/execution_provider.dart` | Execution state tracking (output chunks, pending permissions, completion summary) with risk-based auto-approve |
 | `screens/discovery_screen.dart` | Manual IP/port entry, auto-auth with saved token, TOTP pairing code input |
+| `screens/main_shell.dart` | Bottom navigation shell (Home, History, Projects, Settings tabs) via `IndexedStack` |
 | `screens/home_screen.dart` | Daemon status card, prompt text input, send button |
+| `screens/history_screen.dart` | Session history list with pull-to-refresh, success/fail indicators, relative timestamps |
+| `screens/projects_screen.dart` | Project list with active highlight, git branch chips, tap-to-switch |
+| `screens/settings_screen.dart` | Connection info, auto-approve toggles, disconnect action, version footer |
 | `screens/output_screen.dart` | Live streaming output, cancel button, permission dialog, completion bar |
+| `screens/diff_screen.dart` | File change list with inline unified diffs |
 | `widgets/connection_badge.dart` | Green/red/orange dot with connection state label |
 | `widgets/permission_dialog.dart` | Risk-colored modal bottom sheet with Approve/Reject buttons |
 | `widgets/output_tile.dart` | Monospace color-coded output chunk (by ChunkType) |
@@ -206,18 +212,40 @@ cargo run -p codeck-daemon -- projects remove /absolute/path/to/project
 
 6. Type a prompt and tap **Send** — output streams in real-time. Permission requests appear as a modal bottom sheet with Approve/Reject buttons.
 
-### Connection Flow
+### Navigation
 
 ```
-DiscoveryScreen                HomeScreen              OutputScreen
-┌──────────────┐   pair/auth   ┌────────────┐  send    ┌─────────────┐
-│ IP + Port    │──────────────>│ Status     │─────────>│ Live output │
-│ Pairing code │               │ Prompt bar │          │ Permissions │
-└──────────────┘               └────────────┘          │ Summary     │
-                                                       └─────────────┘
+                              MainShell (bottom tabs)
+                        ┌─────────────────────────────────┐
+ DiscoveryScreen        │ Home  History  Projects Settings │
+┌──────────────┐  auth  │ ┌────────────┐                  │  send   ┌─────────────┐
+│ IP + Port    │───────>│ │ Status     │                  │────────>│ Live output │
+│ Pairing code │        │ │ Prompt bar │                  │         │ Permissions │
+└──────────────┘        │ └────────────┘                  │         │ Diff view   │
+                        └─────────────────────────────────┘         └─────────────┘
 ```
+
+After pairing, the app lands on **MainShell** — a 4-tab navigation bar:
+
+| Tab | Screen | Purpose |
+|-----|--------|---------|
+| Home | `HomeScreen` | Daemon status card, prompt input, send |
+| History | `HistoryScreen` | Past session list (pull-to-refresh) |
+| Projects | `ProjectsScreen` | Switch active project directory |
+| Settings | `SettingsScreen` | Connection info, auto-approve toggles, disconnect |
+
+OutputScreen and DiffScreen push full-screen on top of the tabs.
 
 The app saves the JWT token and connection details locally. On subsequent launches it auto-connects and re-authenticates without requiring a new pairing code. If the connection drops, the WebSocket client reconnects automatically with exponential backoff (1s, 2s, 4s, ... capped at 30s).
+
+### Auto-Approve (Mobile)
+
+The Settings tab provides two toggles for client-side auto-approve:
+
+- **Low-risk actions** — read files, list directories
+- **Medium-risk actions** — edit/create files
+
+When enabled, matching permission requests are automatically approved without showing a dialog. High and Critical risk actions always require manual approval. These settings are persisted locally via SharedPreferences.
 
 ## Configuration
 

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/protocol.dart';
 import '../services/auth_service.dart';
 import '../services/notification_service.dart';
+import '../services/settings_service.dart';
 import '../services/ws_client.dart';
 
 /// SharedPreferences instance — must be overridden in main.dart.
@@ -34,6 +35,11 @@ final serverMessageProvider = StreamProvider<ServerMessage>((ref) {
   final client = ref.watch(wsClientProvider);
   return client.serverMessages;
 });
+
+/// Singleton SettingsService backed by SharedPreferences.
+final settingsServiceProvider = Provider<SettingsService>(
+  (ref) => SettingsService(ref.watch(sharedPreferencesProvider)),
+);
 
 /// Singleton NotificationService for background permission notifications.
 final notificationServiceProvider = Provider<NotificationService>((ref) {

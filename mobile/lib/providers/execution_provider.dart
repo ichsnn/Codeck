@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/protocol.dart';
+import '../services/settings_service.dart';
+import '../services/ws_client.dart';
 import 'connection_provider.dart';
 
 class ExecutionState {
@@ -37,9 +39,14 @@ class ExecutionState {
 
 class ExecutionNotifier extends StateNotifier<ExecutionState> {
   StreamSubscription? _sub;
+  final SettingsService _settings;
+  final WsClient _wsClient;
 
-  ExecutionNotifier(Stream<ServerMessage> messages)
-      : super(const ExecutionState()) {
+  ExecutionNotifier(
+    Stream<ServerMessage> messages,
+    this._settings,
+    this._wsClient,
+  ) : super(const ExecutionState()) {
     _sub = messages.listen(_onMessage);
   }
 
@@ -60,9 +67,16 @@ class ExecutionNotifier extends StateNotifier<ExecutionState> {
           outputChunks: [...state.outputChunks, chunk],
         );
       case PermissionRequestMsg(:final request):
-        state = state.copyWith(
-          pendingPermission: () => request,
-        );
+        final autoApprove =
+            (request.riskLevel == RiskLevel.low && _settings.autoApproveLow) ||
+            (request.riskLevel == RiskLevel.medium && _settings.autoApproveMedium);
+        if (autoApprove) {
+          _wsClient.sendPermissionResponse(request.id, true);
+        } else {
+          state = state.copyWith(
+            pendingPermission: () => request,
+          );
+        }
       case ExecutionCompleteMsg(:final summary):
         state = state.copyWith(
           isRunning: false,
@@ -85,5 +99,7 @@ class ExecutionNotifier extends StateNotifier<ExecutionState> {
 final executionProvider =
     StateNotifierProvider<ExecutionNotifier, ExecutionState>((ref) {
   final messages = ref.watch(wsClientProvider).serverMessages;
-  return ExecutionNotifier(messages);
+  final settings = ref.watch(settingsServiceProvider);
+  final wsClient = ref.watch(wsClientProvider);
+  return ExecutionNotifier(messages, settings, wsClient);
 });

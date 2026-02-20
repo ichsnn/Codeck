@@ -7,7 +7,6 @@ import '../providers/connection_provider.dart';
 import '../providers/daemon_provider.dart';
 import '../providers/execution_provider.dart';
 import '../widgets/connection_badge.dart';
-import 'discovery_screen.dart';
 import 'output_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -54,13 +53,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  void _disconnect() {
-    ref.read(wsClientProvider).disconnect();
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const DiscoveryScreen()),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final status = ref.watch(daemonStatusProvider);
@@ -68,15 +60,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Codeck'),
-        actions: [
-          const ConnectionBadge(),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Disconnect',
-            onPressed: _disconnect,
-          ),
-        ],
+        actions: const [ConnectionBadge(), SizedBox(width: 8)],
       ),
       body: Column(
         children: [
