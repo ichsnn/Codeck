@@ -62,6 +62,15 @@ mdns-sd = "0.11"
 # Hostname
 hostname = "0.4"
 
+# Colored terminal output
+owo-colors = "4"
+
+# Graceful shutdown
+tokio-util = { version = "0.7", features = ["rt"] }
+
+# TOML manipulation for config commands
+toml = "0.8"
+
 # Misc
 futures-util = "0.3"
 

@@ -23,6 +23,15 @@ impl PtyManager {
         Self { state }
     }
 
+    /// Cancel the active execution if any (used during graceful shutdown).
+    pub async fn kill_active(state: &Arc<AppState>) {
+        let mut execution = state.active_execution.write().await;
+        if let Some(exec) = execution.take() {
+            tracing::info!(session_id = %exec.session_id, "killing active execution for shutdown");
+            let _ = exec.cancel_tx.send(());
+        }
+    }
+
     /// Execute a prompt by spawning Claude Code in a PTY
     pub async fn execute_prompt(
         &self,

@@ -4,6 +4,7 @@ use codeck_core::protocol::ServerMessage;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, RwLock};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Handle for sending messages to a connected client
@@ -36,6 +37,7 @@ pub struct AppState {
     pub pending_permissions: RwLock<HashMap<Uuid, PendingPermission>>,
     pub start_time: chrono::DateTime<chrono::Utc>,
     pub storage: Storage,
+    pub shutdown: CancellationToken,
 }
 
 impl AppState {
@@ -49,6 +51,7 @@ impl AppState {
             pending_permissions: RwLock::new(HashMap::new()),
             start_time: chrono::Utc::now(),
             storage,
+            shutdown: CancellationToken::new(),
         })
     }
 
@@ -68,6 +71,14 @@ impl AppState {
                 tracing::warn!("client {} channel closed", client.id);
             }
         }
+    }
+
+    /// Signal all tasks to shut down and close client channels
+    pub async fn shutdown(&self) {
+        self.shutdown.cancel();
+        // Dropping senders closes channels, causing writer tasks to exit
+        let mut clients = self.connected_clients.write().await;
+        clients.clear();
     }
 
     /// Build a DaemonStatus snapshot

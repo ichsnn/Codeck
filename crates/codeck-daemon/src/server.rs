@@ -17,23 +17,33 @@ pub async fn start_server(state: Arc<AppState>) -> Result<()> {
     tracing::info!("WebSocket server listening on ws://{addr}");
 
     loop {
-        let (stream, peer_addr) = listener.accept().await?;
-        tracing::info!("new connection from {peer_addr}");
+        tokio::select! {
+            result = listener.accept() => {
+                let (stream, peer_addr) = result?;
+                tracing::info!("new connection from {peer_addr}");
 
-        let state = state.clone();
-        tokio::spawn(async move {
-            match tokio_tungstenite::accept_async(stream).await {
-                Ok(ws_stream) => {
-                    if let Err(e) = handle_client(ws_stream, state).await {
-                        tracing::error!("client error: {e}");
+                let state = state.clone();
+                tokio::spawn(async move {
+                    match tokio_tungstenite::accept_async(stream).await {
+                        Ok(ws_stream) => {
+                            if let Err(e) = handle_client(ws_stream, state).await {
+                                tracing::error!("client error: {e}");
+                            }
+                        }
+                        Err(e) => {
+                            tracing::error!("websocket handshake failed: {e}");
+                        }
                     }
-                }
-                Err(e) => {
-                    tracing::error!("websocket handshake failed: {e}");
-                }
+                });
             }
-        });
+            _ = state.shutdown.cancelled() => {
+                tracing::info!("server shutting down, stopping accept loop");
+                break;
+            }
+        }
     }
+
+    Ok(())
 }
 
 // ── Auth phase ──────────────────────────────────────────────────
@@ -339,43 +349,52 @@ async fn handle_client(
     });
 
     // Reader loop: receive messages from WebSocket and dispatch
-    while let Some(msg) = ws_stream.next().await {
-        match msg {
-            Ok(Message::Text(text)) => {
-                let text_str: &str = &text;
-                match serde_json::from_str::<ClientMessage>(text_str) {
-                    Ok(client_msg) => {
-                        tracing::debug!(client_id = %client_id, "received: {:?}", client_msg);
-                        handle_message(
-                            client_msg,
-                            client_id,
-                            &tx,
-                            &state,
-                            &pty_manager,
-                        )
-                        .await;
+    loop {
+        tokio::select! {
+            msg = ws_stream.next() => {
+                match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        let text_str: &str = &text;
+                        match serde_json::from_str::<ClientMessage>(text_str) {
+                            Ok(client_msg) => {
+                                tracing::debug!(client_id = %client_id, "received: {:?}", client_msg);
+                                handle_message(
+                                    client_msg,
+                                    client_id,
+                                    &tx,
+                                    &state,
+                                    &pty_manager,
+                                )
+                                .await;
+                            }
+                            Err(e) => {
+                                tracing::warn!("invalid message from {client_id}: {e}");
+                                let _ = tx.send(ServerMessage::Error {
+                                    code: "INVALID_MESSAGE".to_string(),
+                                    message: format!("Failed to parse message: {e}"),
+                                });
+                            }
+                        }
                     }
-                    Err(e) => {
-                        tracing::warn!("invalid message from {client_id}: {e}");
-                        let _ = tx.send(ServerMessage::Error {
-                            code: "INVALID_MESSAGE".to_string(),
-                            message: format!("Failed to parse message: {e}"),
-                        });
+                    Some(Ok(Message::Close(_))) => {
+                        tracing::info!(client_id = %client_id, "client disconnected");
+                        break;
                     }
+                    Some(Ok(Message::Ping(data))) => {
+                        tracing::debug!(client_id = %client_id, "ping received, len={}", data.len());
+                    }
+                    Some(Err(e)) => {
+                        tracing::error!(client_id = %client_id, "websocket error: {e}");
+                        break;
+                    }
+                    None => break, // stream ended
+                    _ => {} // Ignore binary, pong, etc.
                 }
             }
-            Ok(Message::Close(_)) => {
-                tracing::info!(client_id = %client_id, "client disconnected");
+            _ = state.shutdown.cancelled() => {
+                tracing::info!(client_id = %client_id, "shutdown signal, dropping client");
                 break;
             }
-            Ok(Message::Ping(data)) => {
-                tracing::debug!(client_id = %client_id, "ping received, len={}", data.len());
-            }
-            Err(e) => {
-                tracing::error!(client_id = %client_id, "websocket error: {e}");
-                break;
-            }
-            _ => {} // Ignore binary, pong, etc.
         }
     }
 

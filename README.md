@@ -35,7 +35,7 @@ codeck/
 | `watcher.rs` | File snapshot, unified diff computation (`similar`), git-based diff (`git2`), real-time file watching (`notify`) |
 | `discovery.rs` | mDNS service broadcasting (`_codeck._tcp.local.`) for LAN auto-discovery |
 | `storage.rs` | SQLite persistence for paired devices, sessions, and projects |
-| `state.rs` | Shared application state (`AppState`) |
+| `state.rs` | Shared application state (`AppState`) with cancellation token for graceful shutdown |
 
 ## Build
 
@@ -65,8 +65,11 @@ cargo run -p codeck-daemon -- serve
 |---------|-------------|
 | `serve` | Start the daemon (default if no command given) |
 | `pair` | Show a 6-digit pairing code for the mobile app |
+| `status` | Check whether the daemon is running |
+| `config list\|get\|set` | View or modify configuration |
+| `projects list\|add\|remove` | Manage registered project directories |
 
-### Serve Flags
+### Serve
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -85,15 +88,60 @@ If no subcommand is given, `serve` is used by default:
 cargo run -p codeck-daemon
 ```
 
+The daemon prints a colored banner on startup and shuts down gracefully on Ctrl+C — active PTY processes are killed, the server stops accepting connections, and all client channels are closed before exiting.
+
 ### Pairing
 
 Generate a 6-digit TOTP code to pair a mobile device:
 
 ```bash
 cargo run -p codeck-daemon -- pair --once
+# or equivalently:
+cargo run -p codeck-daemon -- pair --show-code
 ```
 
 Without `--once`, the code refreshes every 30 seconds until you press Ctrl+C. The mobile app enters this code to establish a trusted connection and receives a JWT token for future authentication.
+
+### Status
+
+Check if the daemon is currently running:
+
+```bash
+cargo run -p codeck-daemon -- status
+```
+
+This probes the configured port on localhost and reports whether the daemon is reachable.
+
+### Config
+
+View and modify `~/.codeck/config.toml` from the command line:
+
+```bash
+# Show all settings
+cargo run -p codeck-daemon -- config list
+
+# Get a single value
+cargo run -p codeck-daemon -- config get port
+
+# Set a value (type is inferred from the existing field)
+cargo run -p codeck-daemon -- config set port 9090
+cargo run -p codeck-daemon -- config set enable_mdns false
+```
+
+### Projects
+
+Manage the list of registered project directories:
+
+```bash
+# List registered projects
+cargo run -p codeck-daemon -- projects list
+
+# Add a project (path is canonicalized to absolute)
+cargo run -p codeck-daemon -- projects add .
+
+# Remove a project
+cargo run -p codeck-daemon -- projects remove /absolute/path/to/project
+```
 
 ## Configuration
 
