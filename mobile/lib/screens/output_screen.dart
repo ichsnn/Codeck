@@ -6,6 +6,7 @@ import '../providers/connection_provider.dart';
 import '../providers/execution_provider.dart';
 import '../widgets/output_tile.dart';
 import '../widgets/permission_dialog.dart';
+import 'diff_screen.dart';
 
 class OutputScreen extends ConsumerStatefulWidget {
   const OutputScreen({super.key});
@@ -55,6 +56,9 @@ class _OutputScreenState extends ConsumerState<OutputScreen> {
                 approved,
               );
           ref.read(executionProvider.notifier).clearPermission();
+          ref
+              .read(notificationServiceProvider)
+              .cancelNotificationForRequest(request.id);
           Navigator.of(context).pop();
           _permissionSheetOpen = false;
         },
@@ -120,7 +124,19 @@ class _OutputScreenState extends ConsumerState<OutputScreen> {
                   ),
           ),
           // Completion bar
-          if (exec.summary != null) _CompletionBar(summary: exec.summary!),
+          if (exec.summary != null)
+            _CompletionBar(
+              summary: exec.summary!,
+              onViewChanges: exec.summary!.filesChanged.isNotEmpty
+                  ? () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DiffScreen(
+                            changes: exec.summary!.filesChanged,
+                          ),
+                        ),
+                      )
+                  : null,
+            ),
         ],
       ),
     );
@@ -129,7 +145,8 @@ class _OutputScreenState extends ConsumerState<OutputScreen> {
 
 class _CompletionBar extends StatelessWidget {
   final ExecutionSummary summary;
-  const _CompletionBar({required this.summary});
+  final VoidCallback? onViewChanges;
+  const _CompletionBar({required this.summary, this.onViewChanges});
 
   @override
   Widget build(BuildContext context) {
@@ -167,9 +184,11 @@ class _CompletionBar extends StatelessWidget {
           ),
           if (summary.filesChanged.isNotEmpty) ...[
             const SizedBox(width: 8),
-            Chip(
+            ActionChip(
+              avatar: const Icon(Icons.difference, size: 16),
               label: Text('${summary.filesChanged.length} files'),
               visualDensity: VisualDensity.compact,
+              onPressed: onViewChanges,
             ),
           ],
         ],

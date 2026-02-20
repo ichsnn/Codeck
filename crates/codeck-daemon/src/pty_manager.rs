@@ -43,14 +43,13 @@ impl PtyManager {
         let start = std::time::Instant::now();
 
         // Determine working directory
-        let working_dir = request
-            .project_path
-            .clone()
-            .or_else(|| {
-                let proj = self.state.active_project.blocking_read();
-                proj.clone()
-            })
-            .unwrap_or_else(|| ".".to_string());
+        let working_dir = match request.project_path.clone() {
+            Some(p) => p,
+            None => {
+                let proj = self.state.active_project.read().await;
+                proj.clone().unwrap_or_else(|| ".".to_string())
+            }
+        };
 
         tracing::info!(
             session_id = %session_id,

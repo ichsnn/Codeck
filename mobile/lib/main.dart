@@ -34,6 +34,9 @@ class _CodeckAppState extends ConsumerState<CodeckApp> {
   void initState() {
     super.initState();
     _tryAutoConnect();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(notificationServiceProvider).init();
+    });
   }
 
   Future<void> _tryAutoConnect() async {
@@ -43,10 +46,6 @@ class _CodeckAppState extends ConsumerState<CodeckApp> {
     final client = ref.read(wsClientProvider);
     try {
       await client.connect(auth.host!, auth.port);
-
-      await client.connectionState
-          .firstWhere((s) => s != WsConnectionState.connecting)
-          .timeout(const Duration(seconds: 5));
 
       if (client.currentState == WsConnectionState.authenticating &&
           auth.token != null) {

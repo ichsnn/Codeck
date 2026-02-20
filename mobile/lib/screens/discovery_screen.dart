@@ -57,11 +57,6 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
     try {
       await client.connect(host, port);
 
-      // Wait for authenticating state
-      await client.connectionState
-          .firstWhere((s) => s != WsConnectionState.connecting)
-          .timeout(const Duration(seconds: 5));
-
       if (client.currentState == WsConnectionState.authenticating) {
         // Try auto-auth with saved token
         final auth = ref.read(authServiceProvider);
