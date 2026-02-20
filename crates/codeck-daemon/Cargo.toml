@@ -1,0 +1,38 @@
+[package]
+name = "codeck-daemon"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "codeck-daemon"
+path = "src/main.rs"
+
+[dependencies]
+codeck-core = { path = "../codeck-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# WebSocket
+tokio-tungstenite = "0.28"
+
+# Terminal
+portable-pty = "0.9"
+
+# Regex for permission detection
+regex = "1"
+
+# ANSI stripping
+strip-ansi-escapes = "0.2"
+
+# Misc
+futures-util = "0.3"
