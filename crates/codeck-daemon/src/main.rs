@@ -1,11 +1,4 @@
-mod discovery;
-mod permission;
-mod pty_manager;
-mod server;
-mod session;
-mod state;
-mod storage;
-mod watcher;
+use codeck_daemon::{discovery, server, state, storage};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

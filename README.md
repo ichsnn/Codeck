@@ -12,13 +12,17 @@ Remote controller for [Claude Code](https://docs.anthropic.com/en/docs/claude-co
 ```
 codeck/
 ├── Cargo.toml                  # Workspace manifest
-└── crates/
-    ├── codeck-core/            # Shared library (protocol types, config)
-    └── codeck-daemon/          # Relay daemon binary
+├── crates/
+│   ├── codeck-core/            # Shared library (protocol types, config)
+│   └── codeck-daemon/          # Relay daemon (library + binary)
+│       ├── src/
+│       └── tests/              # Integration tests
+└── scripts/
+    └── test_with_websocat.sh   # Manual testing script
 ```
 
 - **codeck-core** — Message protocol definitions (`protocol.rs`), configuration loading/saving (`config.rs`), cryptography primitives (`crypto.rs`), and shared types used by both daemon and future mobile FFI.
-- **codeck-daemon** — Background service that listens for WebSocket connections, authenticates clients via TOTP pairing + JWT, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, broadcasts itself via mDNS, and persists session history to SQLite.
+- **codeck-daemon** — Background service that listens for WebSocket connections, authenticates clients via TOTP pairing + JWT, spawns Claude Code in a PTY, streams output to connected clients, detects and relays permission prompts, broadcasts itself via mDNS, and persists session history to SQLite. Exposes a library (`codeck_daemon`) for integration testing alongside the `codeck-daemon` binary.
 
 ### Daemon Modules
 
@@ -151,15 +155,9 @@ The session is persisted to SQLite with the full `FileChange` data (backward-com
 
 A git-based diff helper (`get_git_changes`) and a real-time file watcher (`start_watcher` with 500 ms debounce) are also available for future use.
 
-## Testing with websocat
+## WebSocket Protocol
 
-Install [websocat](https://github.com/vi/websocat) and connect to the running daemon:
-
-```bash
-websocat ws://127.0.0.1:7878
-```
-
-### Authentication
+Connect to the running daemon with any WebSocket client (e.g. `websocat ws://127.0.0.1:7878`).
 
 Connections must authenticate within 30 seconds. Unauthenticated messages receive an `AUTH_REQUIRED` error and the connection is closed.
 
@@ -181,49 +179,15 @@ On success you receive `AuthResult{success:true}` followed by a `StatusUpdate`. 
 
 ### Messages (after auth)
 
-**Ping:**
-
-```json
-{"type":"Ping","payload":{"timestamp":1700000000000}}
-```
-
-**Send a prompt:**
-
-```json
-{"type":"SendPrompt","payload":{"id":"550e8400-e29b-41d4-a716-446655440000","prompt":"hello world","project_path":null,"context_files":[],"auto_approve":false}}
-```
-
-Output chunks stream back as `OutputChunk` messages. When Claude Code asks for permission, the daemon sends a `PermissionRequest`. Respond with:
-
-**Approve a permission:**
-
-```json
-{"type":"PermissionResponse","payload":{"request_id":"<id-from-request>","approved":true}}
-```
-
-**Cancel execution:**
-
-```json
-{"type":"CancelExecution"}
-```
-
-**List projects:**
-
-```json
-{"type":"ListProjects"}
-```
-
-**Get session history:**
-
-```json
-{"type":"GetHistory","payload":{"limit":10}}
-```
-
-**Switch active project:**
-
-```json
-{"type":"SwitchProject","payload":{"path":"/path/to/project"}}
-```
+| Message | Example |
+|---------|---------|
+| Ping | `{"type":"Ping","payload":{"timestamp":1700000000000}}` |
+| SendPrompt | `{"type":"SendPrompt","payload":{"id":"550e8400-...","prompt":"hello world","project_path":null,"context_files":[],"auto_approve":false}}` |
+| PermissionResponse | `{"type":"PermissionResponse","payload":{"request_id":"<id>","approved":true}}` |
+| CancelExecution | `{"type":"CancelExecution"}` |
+| ListProjects | `{"type":"ListProjects"}` |
+| GetHistory | `{"type":"GetHistory","payload":{"limit":10}}` |
+| SwitchProject | `{"type":"SwitchProject","payload":{"path":"/path/to/project"}}` |
 
 ## Permission Detection
 
@@ -236,13 +200,59 @@ The daemon automatically detects Claude Code permission prompts in terminal outp
 
 When a prompt is detected the daemon first checks auto-approve rules from config. If no rule matches, a `PermissionRequest` is broadcast to all connected clients. If no response arrives within `permission_timeout_secs`, the request is auto-rejected.
 
-## Run Tests
+## Testing
+
+### Run All Tests
 
 ```bash
 cargo test --workspace
 ```
 
-The test suite covers cryptography (X25519 key exchange, TOTP generation/verification, JWT roundtrip), protocol serialization, permission detection (including Claude Code-specific patterns), auto-approve rule matching, file snapshot/diff computation, session summary building, SQLite CRUD operations, and path resolution.
+### Unit Tests (51 tests)
+
+The unit test suite covers cryptography (X25519 key exchange, TOTP generation/verification, JWT roundtrip), protocol serialization, permission detection (including Claude Code-specific patterns), auto-approve rule matching, file snapshot/diff computation, session summary building, SQLite CRUD operations, and path resolution.
+
+### Integration Tests (12 tests + 2 ignored)
+
+End-to-end tests that start a real WebSocket server, connect as a client, authenticate, and exercise the full message flow:
+
+```bash
+# Run only integration tests
+cargo test -p codeck-daemon --test integration_test
+
+# Run ignored tests (test_auth_timeout needs 30s, test_prompt_execution needs claude CLI)
+cargo test -p codeck-daemon --test integration_test -- --ignored
+```
+
+| Test | Verifies |
+|------|----------|
+| `test_unauthenticated_message_rejected` | Ping before auth returns `AUTH_REQUIRED`, connection closes |
+| `test_pair_valid_totp` | Correct TOTP code produces `PairResult` with JWT token |
+| `test_pair_invalid_totp` | Bad TOTP code produces failure, connection closes |
+| `test_authenticate_with_valid_jwt` | Pair, disconnect, reconnect with saved token |
+| `test_authenticate_with_invalid_jwt` | Garbage token is rejected |
+| `test_authenticate_unknown_device` | Valid JWT format but device not in DB is rejected |
+| `test_ping_pong` | Ping echoes timestamp, includes server time |
+| `test_list_projects` | `ListProjects` returns a `ProjectList` |
+| `test_get_history_empty` | Fresh DB returns empty session history |
+| `test_already_authenticated_error` | Re-pairing after auth returns `ALREADY_AUTHENTICATED` |
+| `test_cancel_when_not_running` | `CancelExecution` with no active run returns `NOT_RUNNING` |
+| `test_multiple_clients` | Two clients pair and ping independently |
+
+### Manual Testing with websocat
+
+A test script is provided at `scripts/test_with_websocat.sh`. It requires [websocat](https://github.com/vi/websocat) and [jq](https://jqlang.github.io/jq/):
+
+```bash
+# Start the daemon in one terminal
+cargo run -p codeck-daemon -- serve
+
+# In another terminal, get the TOTP code and run the script
+export TOTP_CODE=$(cargo run -p codeck-daemon -- pair --once 2>/dev/null | grep Code | awk '{print $NF}')
+bash scripts/test_with_websocat.sh
+```
+
+The script tests pairing, unauthenticated rejection, JWT authentication, ping/pong, project listing, and history retrieval. It also prints instructions for interactive `SendPrompt` testing.
 
 ## Logging
 

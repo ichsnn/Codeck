@@ -3,6 +3,10 @@ name = "codeck-daemon"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "codeck_daemon"
+path = "src/lib.rs"
+
 [[bin]]
 name = "codeck-daemon"
 path = "src/main.rs"

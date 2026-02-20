@@ -38,8 +38,7 @@ impl Storage {
     }
 
     /// Open an in-memory database (for tests).
-    #[cfg(test)]
-    fn in_memory() -> Result<Self> {
+    pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         let storage = Self {
             conn: Mutex::new(conn),
