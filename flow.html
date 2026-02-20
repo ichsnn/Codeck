@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Codeck — System Design Flow</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: #0a0a0f;
+    color: #e2e2e8;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .bg-grid {
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.02) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none; z-index: 0;
+  }
+  .bg-glow { position: fixed; width: 600px; height: 600px; border-radius: 50%; filter: blur(120px); opacity: .12; pointer-events: none; z-index: 0; }
+  .bg-glow.g1 { top: -200px; left: -100px; background: #f97316; }
+  .bg-glow.g2 { bottom: -200px; right: -100px; background: #6366f1; }
+  .bg-glow.g3 { top: 40%; left: 50%; transform: translateX(-50%); background: #06b6d4; opacity: .06; }
+
+  .container { position: relative; z-index: 1; max-width: 1200px; margin: 0 auto; padding: 40px 24px 80px; }
+
+  /* ── Header ── */
+  .header { text-align: center; margin-bottom: 56px; }
+  .header .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(249,115,22,.1); border: 1px solid rgba(249,115,22,.25);
+    border-radius: 100px; padding: 6px 16px;
+    font-size: 12px; font-weight: 600; color: #fb923c;
+    letter-spacing: .5px; text-transform: uppercase; margin-bottom: 20px;
+  }
+  .badge .dot { width: 6px; height: 6px; border-radius: 50%; background: #fb923c; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{ opacity:1; } 50%{ opacity:.3; } }
+
+  .header .logo-row {
+    display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 10px;
+  }
+  .header .rust-logo {
+    width: 48px; height: 48px; border-radius: 12px;
+    background: rgba(249,115,22,.1); border: 1px solid rgba(249,115,22,.2);
+    display: flex; align-items: center; justify-content: center; font-size: 28px;
+  }
+  .header h1 {
+    font-size: clamp(28px, 5vw, 48px); font-weight: 800; line-height: 1.1; letter-spacing: -.03em;
+    background: linear-gradient(135deg, #fff 0%, #fb923c 45%, #f97316 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .header .subtitle {
+    font-size: 16px; color: #8888a0; max-width: 580px; margin: 14px auto 0; line-height: 1.6;
+  }
+  .header .tech-badges {
+    display: flex; justify-content: center; gap: 8px; margin-top: 20px; flex-wrap: wrap;
+  }
+  .header .tech-badges span {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+    padding: 5px 14px; border-radius: 100px;
+  }
+  .tb-rust { background: rgba(249,115,22,.1); color: #fb923c; border: 1px solid rgba(249,115,22,.2); }
+  .tb-flutter { background: rgba(6,182,212,.1); color: #22d3ee; border: 1px solid rgba(6,182,212,.2); }
+  .tb-ws { background: rgba(99,102,241,.1); color: #a5b4fc; border: 1px solid rgba(99,102,241,.2); }
+  .tb-ble { background: rgba(16,185,129,.1); color: #34d399; border: 1px solid rgba(16,185,129,.2); }
+
+  /* ── Sections ── */
+  .section-title { display: flex; align-items: center; gap: 12px; margin: 60px 0 28px; }
+  .section-title .num {
+    display: flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 10px; font-weight: 700; font-size: 15px; flex-shrink: 0;
+  }
+  .section-title h2 { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+  .section-title .line { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,255,255,.1), transparent); }
+
+  .theme-orange .num  { background: rgba(249,115,22,.15); color: #fb923c; }
+  .theme-indigo .num  { background: rgba(99,102,241,.15); color: #818cf8; }
+  .theme-amber .num   { background: rgba(245,158,11,.15); color: #fbbf24; }
+  .theme-emerald .num { background: rgba(16,185,129,.15); color: #34d399; }
+  .theme-rose .num    { background: rgba(244,63,94,.15); color: #fb7185; }
+  .theme-cyan .num    { background: rgba(6,182,212,.15); color: #22d3ee; }
+  .theme-violet .num  { background: rgba(139,92,246,.15); color: #a78bfa; }
+
+  /* ── Architecture ── */
+  .arch-wrapper {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 20px; padding: 40px 28px; position: relative; overflow: hidden;
+  }
+  .arch-wrapper::before {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 0%, rgba(249,115,22,.05), transparent 60%);
+    pointer-events: none;
+  }
+  .arch-row { display: flex; justify-content: center; gap: 20px; flex-wrap: wrap; position: relative; z-index: 1; }
+  .arch-box {
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px; padding: 24px 20px; min-width: 180px; max-width: 260px;
+    flex: 1; text-align: center; transition: border-color .3s, box-shadow .3s;
+  }
+  .arch-box:hover { border-color: rgba(249,115,22,.3); box-shadow: 0 0 30px rgba(249,115,22,.05); }
+  .arch-box .icon { font-size: 30px; margin-bottom: 10px; }
+  .arch-box h3 { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .arch-box p { font-size: 11.5px; color: #8888a0; line-height: 1.5; }
+  .arch-box .crate-tag {
+    display: inline-block; margin-top: 8px; font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; padding: 2px 8px; border-radius: 4px;
+    background: rgba(249,115,22,.08); color: #fb923c; border: 1px solid rgba(249,115,22,.15);
+  }
+
+  .arch-arrow { display: flex; justify-content: center; align-items: center; padding: 12px 0; position: relative; z-index: 1; }
+  .arch-arrow svg { color: #f97316; }
+  .conn-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 600; padding: 5px 12px; border-radius: 100px; margin: 0 6px;
+  }
+  .conn-wifi { background: rgba(99,102,241,.12); color: #a5b4fc; border: 1px solid rgba(99,102,241,.2); }
+  .conn-bt   { background: rgba(6,182,212,.12); color: #67e8f9; border: 1px solid rgba(6,182,212,.2); }
+
+  /* ── Flow Cards ── */
+  .flow-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  .flow-card {
+    display: grid; grid-template-columns: 52px 1fr; gap: 18px;
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 16px; padding: 22px; transition: border-color .3s; position: relative;
+  }
+  .flow-card:hover { border-color: rgba(255,255,255,.12); }
+  .flow-card .step-num {
+    width: 44px; height: 44px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 800; flex-shrink: 0;
+  }
+  .flow-card.orange .step-num  { background: rgba(249,115,22,.12); color: #fb923c; }
+  .flow-card.indigo .step-num  { background: rgba(99,102,241,.12); color: #818cf8; }
+  .flow-card.amber .step-num   { background: rgba(245,158,11,.12); color: #fbbf24; }
+  .flow-card.emerald .step-num { background: rgba(16,185,129,.12); color: #34d399; }
+  .flow-card.rose .step-num    { background: rgba(244,63,94,.12); color: #fb7185; }
+  .flow-card.cyan .step-num    { background: rgba(6,182,212,.12); color: #22d3ee; }
+  .flow-card.violet .step-num  { background: rgba(139,92,246,.12); color: #a78bfa; }
+
+  .flow-card h3 { font-size: 14px; font-weight: 700; margin-bottom: 5px; }
+  .flow-card .desc { font-size: 12.5px; color: #8888a0; line-height: 1.55; margin-bottom: 10px; }
+  .tag-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .tag {
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px;
+    padding: 3px 9px; border-radius: 6px;
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); color: #a5a5bf;
+  }
+  .tag.rust {
+    background: rgba(249,115,22,.08); border-color: rgba(249,115,22,.15); color: #fb923c;
+  }
+
+  /* ── Sequence Diagram ── */
+  .seq-wrapper {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 20px; padding: 32px 20px; overflow-x: auto;
+  }
+  .seq-table { width: 100%; min-width: 720px; border-collapse: collapse; }
+  .seq-table th {
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px;
+    color: #8888a0; padding: 0 12px 16px; text-align: center;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  .seq-table td {
+    padding: 13px 12px; text-align: center; font-size: 12px;
+    border-bottom: 1px solid rgba(255,255,255,.03); vertical-align: middle;
+  }
+  .seq-table tr:last-child td { border-bottom: none; }
+  .seq-msg {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 11px; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .seq-msg.req  { background: rgba(99,102,241,.12); color: #a5b4fc; }
+  .seq-msg.exec { background: rgba(249,115,22,.12); color: #fb923c; }
+  .seq-msg.res  { background: rgba(16,185,129,.12); color: #34d399; }
+  .seq-msg.push { background: rgba(6,182,212,.12); color: #67e8f9; }
+  .seq-arrow { color: #555; font-family: 'JetBrains Mono', monospace; font-size: 14px; }
+  .seq-actor { font-size: 12px; font-weight: 600; color: #ccc; }
+
+  /* ── Tech Stack ── */
+  .stack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+  .stack-card {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 14px; padding: 20px; transition: border-color .3s;
+  }
+  .stack-card:hover { border-color: rgba(255,255,255,.12); }
+  .stack-card h4 { font-size: 13px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+  .stack-card p { font-size: 12px; color: #8888a0; line-height: 1.55; }
+  .stack-card code {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px;
+    background: rgba(249,115,22,.08); color: #fb923c; padding: 1px 5px; border-radius: 3px;
+  }
+
+  /* ── Crate Map ── */
+  .crate-wrapper {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 20px; padding: 32px 24px; position: relative; overflow: hidden;
+  }
+  .crate-wrapper::before {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 30% 50%, rgba(249,115,22,.04), transparent 50%);
+    pointer-events: none;
+  }
+  .crate-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px; position: relative; z-index: 1;
+  }
+  .crate-item {
+    background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 12px; padding: 16px; transition: border-color .3s;
+  }
+  .crate-item:hover { border-color: rgba(249,115,22,.25); }
+  .crate-item .crate-name {
+    font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 600; color: #fb923c;
+    margin-bottom: 4px;
+  }
+  .crate-item .crate-desc { font-size: 11px; color: #8888a0; line-height: 1.45; }
+  .crate-item .crate-use {
+    display: inline-block; margin-top: 6px; font-size: 10px; font-weight: 600;
+    padding: 2px 8px; border-radius: 4px;
+    background: rgba(255,255,255,.04); color: #a5a5bf;
+  }
+
+  /* ── Project Structure ── */
+  .tree-wrapper {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 20px; padding: 28px 24px; overflow-x: auto;
+  }
+  .tree-code {
+    font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.7;
+    color: #a5a5bf; white-space: pre;
+  }
+  .tree-code .folder { color: #fb923c; font-weight: 600; }
+  .tree-code .file { color: #a5b4fc; }
+  .tree-code .desc { color: #555; }
+
+  /* ── Note Grid ── */
+  .note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .note-card {
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 14px; padding: 20px;
+  }
+  .note-card h4 { font-size: 13px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+  .note-card p { font-size: 12px; color: #8888a0; line-height: 1.55; }
+
+  /* ── CLI Preview ── */
+  .cli-wrapper {
+    background: #111118; border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px; overflow: hidden;
+  }
+  .cli-header {
+    display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  .cli-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .cli-dot.r { background: #f87171; } .cli-dot.y { background: #fbbf24; } .cli-dot.g { background: #34d399; }
+  .cli-header span { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #666; margin-left: 8px; }
+  .cli-body {
+    padding: 20px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.8;
+    color: #a5a5bf;
+  }
+  .cli-body .prompt { color: #34d399; }
+  .cli-body .cmd { color: #fb923c; }
+  .cli-body .flag { color: #818cf8; }
+  .cli-body .out { color: #666; }
+  .cli-body .success { color: #34d399; }
+  .cli-body .info { color: #22d3ee; }
+  .cli-body .warn { color: #fbbf24; }
+
+  @media (max-width: 640px) {
+    .arch-row { flex-direction: column; align-items: center; }
+    .arch-box { max-width: 100%; }
+    .flow-card { grid-template-columns: 1fr; }
+    .flow-card .step-num { width: 38px; height: 38px; font-size: 14px; border-radius: 10px; }
+    .crate-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bg-grid"></div>
+<div class="bg-glow g1"></div>
+<div class="bg-glow g2"></div>
+<div class="bg-glow g3"></div>
+
+<div class="container">
+
+  <!-- ═══════════════════════════════ HEADER ═══════════════════════════════ -->
+  <div class="header">
+    <div class="badge"><span class="dot"></span> System Design</div>
+    <div class="logo-row">
+      <div class="rust-logo">🦀</div>
+      <h1>Codeck</h1>
+    </div>
+    <p class="subtitle">Remote controller untuk Claude Code — kirim prompt dari HP, jalankan di PC, approve hasil dari mana saja. Dibangun dengan Rust untuk performa maksimal.</p>
+    <div class="tech-badges">
+      <span class="tb-rust">🦀 Rust</span>
+      <span class="tb-flutter">💙 Flutter</span>
+      <span class="tb-ws">⚡ WebSocket</span>
+      <span class="tb-ble">📡 BLE</span>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 1. ARCHITECTURE ═══════════════════════════ -->
+  <div class="section-title theme-orange">
+    <div class="num">1</div>
+    <h2>Architecture Overview</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="arch-wrapper">
+    <div class="arch-row">
+      <div class="arch-box">
+        <div class="icon">📱</div>
+        <h3>Mobile Client</h3>
+        <p>Flutter app dengan Rust shared core (via FFI). Menulis prompt, stream output, approve/reject permission.</p>
+        <span class="crate-tag">flutter_rust_bridge</span>
+      </div>
+    </div>
+
+    <div class="arch-arrow">
+      <svg width="24" height="44" viewBox="0 0 24 44"><path d="M12 0v36m0 0l-7-7m7 7l7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+      <span class="conn-badge conn-wifi">📡 Wi-Fi / WSS</span>
+      <span class="conn-badge conn-bt">🔵 BLE GATT</span>
+      <svg width="24" height="44" viewBox="0 0 24 44"><path d="M12 0v36m0 0l-7-7m7 7l7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-box">
+        <div class="icon">🦀</div>
+        <h3>Relay Daemon (Rust)</h3>
+        <p>Single binary background service. Async runtime tokio, WebSocket server, BLE peripheral, mDNS advertiser.</p>
+        <span class="crate-tag">tokio + tungstenite</span>
+      </div>
+    </div>
+
+    <div class="arch-arrow">
+      <svg width="24" height="44" viewBox="0 0 24 44"><path d="M12 0v36m0 0l-7-7m7 7l7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-box">
+        <div class="icon">🤖</div>
+        <h3>Claude Code CLI</h3>
+        <p>Spawned via portable-pty. Daemon pipe prompt ke stdin, capture stdout/stderr secara async.</p>
+        <span class="crate-tag">portable-pty</span>
+      </div>
+      <div class="arch-box">
+        <div class="icon">📂</div>
+        <h3>Project Workspace</h3>
+        <p>Folder project lokal. File watcher (notify crate) mendeteksi perubahan untuk diff view.</p>
+        <span class="crate-tag">notify + similar</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 2. CONNECTION FLOW ═══════════════════════ -->
+  <div class="section-title theme-amber">
+    <div class="num">2</div>
+    <h2>Connection Flow — Pairing Device</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="flow-grid">
+    <div class="flow-card orange">
+      <div class="step-num">1</div>
+      <div>
+        <h3>Start Daemon di PC</h3>
+        <div class="desc">User menjalankan <code>codeck serve</code> di terminal. Rust binary mulai listen WebSocket (default :7878), broadcast mDNS service, dan aktifkan BLE GATT peripheral.</div>
+        <div class="tag-row">
+          <span class="tag rust">tokio::net::TcpListener</span>
+          <span class="tag rust">mdns-sd</span>
+          <span class="tag rust">btleplug</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card amber">
+      <div class="step-num">2</div>
+      <div>
+        <h3>Discovery dari HP</h3>
+        <div class="desc">Flutter app scan mDNS untuk Wi-Fi discovery + scan BLE nearby devices. Daftar device muncul dengan nama hostname dan status.</div>
+        <div class="tag-row">
+          <span class="tag">multicast_dns (dart)</span>
+          <span class="tag">flutter_blue_plus</span>
+          <span class="tag rust">Rust core: protocol parse</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card amber">
+      <div class="step-num">3</div>
+      <div>
+        <h3>Pairing & Auth</h3>
+        <div class="desc">User pilih device → Daemon generate 6-digit TOTP code di terminal → User input di HP → Key exchange via X25519 → Session token (JWT) disimpan. Semua komunikasi selanjutnya encrypted.</div>
+        <div class="tag-row">
+          <span class="tag rust">totp-rs</span>
+          <span class="tag rust">x25519-dalek</span>
+          <span class="tag rust">jsonwebtoken</span>
+          <span class="tag rust">rustls</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card amber">
+      <div class="step-num">4</div>
+      <div>
+        <h3>Connection Established</h3>
+        <div class="desc">Persistent WSS connection terbuka. Heartbeat ping setiap 5 detik. Auto-reconnect dengan exponential backoff. HP menampilkan project directory aktif + session info.</div>
+        <div class="tag-row">
+          <span class="tag rust">tokio-tungstenite</span>
+          <span class="tag">auto-reconnect</span>
+          <span class="tag">heartbeat 5s</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 3. MAIN USAGE FLOW ═════════════════════ -->
+  <div class="section-title theme-emerald">
+    <div class="num">3</div>
+    <h2>Main Usage Flow — Prompt → Execute → Review</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="flow-grid">
+    <div class="flow-card indigo">
+      <div class="step-num">A</div>
+      <div>
+        <h3>User Menulis Prompt di HP</h3>
+        <div class="desc">Ketik prompt di Flutter app, pilih project/working directory, optional: attach context file atau pilih dari template. Bisa juga pakai voice-to-text. Tekan "Send".</div>
+        <div class="tag-row">
+          <span class="tag">text input</span>
+          <span class="tag">voice-to-text</span>
+          <span class="tag">template prompts</span>
+          <span class="tag">context files</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card orange">
+      <div class="step-num">B</div>
+      <div>
+        <h3>Relay Daemon Terima & Spawn Process</h3>
+        <div class="desc">Daemon deserialize message (serde_json) → spawn pseudo-terminal via portable-pty → jalankan <code>claude</code> CLI di working directory yang dipilih → pipe prompt ke stdin. Proses jalan async di tokio runtime.</div>
+        <div class="tag-row">
+          <span class="tag rust">portable-pty</span>
+          <span class="tag rust">serde_json</span>
+          <span class="tag rust">tokio::spawn</span>
+          <span class="tag rust">Command::new("claude")</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card emerald">
+      <div class="step-num">C</div>
+      <div>
+        <h3>Streaming Output ke HP</h3>
+        <div class="desc">Stdout dari Claude Code di-read async via pty reader → parse ANSI codes → kirim chunks via WebSocket → Flutter app render real-time. User lihat Claude "berpikir" dan menulis code dari HP.</div>
+        <div class="tag-row">
+          <span class="tag rust">strip-ansi-escapes</span>
+          <span class="tag rust">tokio::io::AsyncRead</span>
+          <span class="tag">chunked streaming</span>
+          <span class="tag">flutter: markdown render</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card rose">
+      <div class="step-num">D</div>
+      <div>
+        <h3>Permission Request (Accept / Reject)</h3>
+        <div class="desc">Daemon detect permission prompt di stdout (regex pattern matching) → kirim event ke HP → push notification + in-app dialog → User tap Accept/Reject → Daemon kirim "y"/"n" ke pty stdin. Opsi auto-accept rules per project.</div>
+        <div class="tag-row">
+          <span class="tag rust">regex</span>
+          <span class="tag">push notification (FCM)</span>
+          <span class="tag">action buttons</span>
+          <span class="tag">auto-accept rules</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card cyan">
+      <div class="step-num">E</div>
+      <div>
+        <h3>File Change Detection & Diff</h3>
+        <div class="desc">File watcher (notify crate) mendeteksi perubahan di workspace → compute diff dengan similar crate → kirim diff ke HP. User lihat file tree + inline diff view.</div>
+        <div class="tag-row">
+          <span class="tag rust">notify</span>
+          <span class="tag rust">similar</span>
+          <span class="tag">file tree view</span>
+          <span class="tag">inline diff</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-card violet">
+      <div class="step-num">F</div>
+      <div>
+        <h3>Review & Follow-up</h3>
+        <div class="desc">HP menampilkan summary: file yang diubah, diff, git status. User bisa undo (git revert), kirim follow-up prompt, atau switch ke project lain. Session history tersimpan di SQLite.</div>
+        <div class="tag-row">
+          <span class="tag rust">rusqlite</span>
+          <span class="tag rust">git2</span>
+          <span class="tag">session history</span>
+          <span class="tag">undo / revert</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 4. SEQUENCE DIAGRAM ════════════════════ -->
+  <div class="section-title theme-rose">
+    <div class="num">4</div>
+    <h2>Sequence Diagram</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="seq-wrapper">
+    <table class="seq-table">
+      <thead>
+        <tr>
+          <th>Step</th>
+          <th>📱 Flutter App</th>
+          <th></th>
+          <th>🦀 Rust Daemon</th>
+          <th></th>
+          <th>🤖 Claude Code</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="color:#666">1</td>
+          <td><span class="seq-msg req">Send prompt (WSS)</span></td>
+          <td class="seq-arrow">──→</td>
+          <td><span class="seq-actor">deserialize msg</span></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td style="color:#666">2</td>
+          <td></td>
+          <td></td>
+          <td><span class="seq-msg exec">spawn pty + pipe</span></td>
+          <td class="seq-arrow">──→</td>
+          <td><span class="seq-actor">start processing</span></td>
+        </tr>
+        <tr>
+          <td style="color:#666">3</td>
+          <td></td>
+          <td></td>
+          <td><span class="seq-actor">async read stdout</span></td>
+          <td class="seq-arrow">←──</td>
+          <td><span class="seq-msg exec">stream output</span></td>
+        </tr>
+        <tr>
+          <td style="color:#666">4</td>
+          <td><span class="seq-msg push">live stream chunks</span></td>
+          <td class="seq-arrow">←──</td>
+          <td><span class="seq-msg push">forward via WSS</span></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td style="color:#666">5</td>
+          <td></td>
+          <td></td>
+          <td><span class="seq-actor">regex detect perm</span></td>
+          <td class="seq-arrow">←──</td>
+          <td><span class="seq-msg exec">⚠️ permission?</span></td>
+        </tr>
+        <tr>
+          <td style="color:#666">6</td>
+          <td><span class="seq-msg res">🔔 approve / deny</span></td>
+          <td class="seq-arrow">──→</td>
+          <td><span class="seq-msg res">write "y"/"n" to pty</span></td>
+          <td class="seq-arrow">──→</td>
+          <td><span class="seq-actor">continue / abort</span></td>
+        </tr>
+        <tr>
+          <td style="color:#666">7</td>
+          <td></td>
+          <td></td>
+          <td><span class="seq-actor">notify: detect changes</span></td>
+          <td class="seq-arrow">←──</td>
+          <td><span class="seq-msg res">✅ write files</span></td>
+        </tr>
+        <tr>
+          <td style="color:#666">8</td>
+          <td></td>
+          <td></td>
+          <td><span class="seq-msg exec">compute diff (similar)</span></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td style="color:#666">9</td>
+          <td><span class="seq-msg res">show diff + summary</span></td>
+          <td class="seq-arrow">←──</td>
+          <td><span class="seq-msg push">send result bundle</span></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td style="color:#666">10</td>
+          <td><span class="seq-msg req">follow-up prompt</span></td>
+          <td class="seq-arrow">──→</td>
+          <td><span class="seq-actor">reuse session / new pty</span></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════ 5. RUST CRATE MAP ══════════════════════ -->
+  <div class="section-title theme-orange">
+    <div class="num">5</div>
+    <h2>Rust Crate Map — Dependencies</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="crate-wrapper">
+    <div class="crate-grid">
+      <div class="crate-item">
+        <div class="crate-name">tokio</div>
+        <div class="crate-desc">Async runtime. Foundation untuk seluruh daemon — networking, I/O, task spawning.</div>
+        <span class="crate-use">CORE RUNTIME</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">tokio-tungstenite</div>
+        <div class="crate-desc">Async WebSocket implementation. Server untuk koneksi dengan mobile client.</div>
+        <span class="crate-use">NETWORKING</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">portable-pty</div>
+        <div class="crate-desc">Cross-platform pseudo-terminal. Spawn & kontrol Claude Code CLI process.</div>
+        <span class="crate-use">PROCESS MGMT</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">btleplug</div>
+        <div class="crate-desc">Cross-platform Bluetooth Low Energy. BLE peripheral mode untuk koneksi HP.</div>
+        <span class="crate-use">CONNECTIVITY</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">mdns-sd</div>
+        <div class="crate-desc">mDNS/DNS-SD service discovery. Auto-broadcast daemon di jaringan lokal.</div>
+        <span class="crate-use">DISCOVERY</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">serde + serde_json</div>
+        <div class="crate-desc">Serialization framework. Encode/decode semua message protocol.</div>
+        <span class="crate-use">PROTOCOL</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">rustls</div>
+        <div class="crate-desc">TLS implementation murni Rust. Enkripsi WebSocket tanpa dependency OpenSSL.</div>
+        <span class="crate-use">SECURITY</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">x25519-dalek</div>
+        <div class="crate-desc">Elliptic curve key exchange. Secure pairing antara HP dan daemon.</div>
+        <span class="crate-use">SECURITY</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">jsonwebtoken</div>
+        <div class="crate-desc">JWT encode/decode. Session token management setelah pairing.</div>
+        <span class="crate-use">AUTH</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">notify</div>
+        <div class="crate-desc">Cross-platform file system watcher. Detect file changes di workspace.</div>
+        <span class="crate-use">FILE WATCH</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">similar</div>
+        <div class="crate-desc">Diff algorithm library. Compute perubahan file untuk diff view di HP.</div>
+        <span class="crate-use">DIFF ENGINE</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">git2</div>
+        <div class="crate-desc">libgit2 bindings. Git status, diff, dan undo/revert dari HP.</div>
+        <span class="crate-use">VERSION CTRL</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">rusqlite</div>
+        <div class="crate-desc">SQLite bindings. Simpan session history, pairing data, dan auto-approve rules.</div>
+        <span class="crate-use">STORAGE</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">clap</div>
+        <div class="crate-desc">CLI argument parser. Commands: serve, pair, status, config.</div>
+        <span class="crate-use">CLI</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">tracing</div>
+        <div class="crate-desc">Structured logging & diagnostics. Debug daemon behavior.</div>
+        <span class="crate-use">OBSERVABILITY</span>
+      </div>
+      <div class="crate-item">
+        <div class="crate-name">regex</div>
+        <div class="crate-desc">Pattern matching. Detect permission prompts dan parse Claude Code output.</div>
+        <span class="crate-use">PARSING</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 6. TECH STACK DETAIL ═══════════════════ -->
+  <div class="section-title theme-cyan">
+    <div class="num">6</div>
+    <h2>Tech Stack Detail</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="stack-grid">
+    <div class="stack-card">
+      <h4>🦀 Relay Daemon</h4>
+      <p><strong>Rust</strong> — single binary, zero runtime deps. Compile ke Windows/macOS/Linux. Async dengan <code>tokio</code>. Memory safe, ~5MB RAM usage idle.</p>
+    </div>
+    <div class="stack-card">
+      <h4>📱 Mobile Client</h4>
+      <p><strong>Flutter</strong> untuk UI cross-platform. Core logic (protocol, crypto, parsing) ditulis di Rust, di-bridge via <code>flutter_rust_bridge</code> FFI. Satu codebase logic untuk semua platform.</p>
+    </div>
+    <div class="stack-card">
+      <h4>🔗 Shared Rust Core</h4>
+      <p>Library Rust yang dipakai bersama oleh daemon dan mobile. Berisi: protocol types (<code>serde</code>), encryption (<code>x25519</code>), message parsing. Compile ke native lib + WASM.</p>
+    </div>
+    <div class="stack-card">
+      <h4>📡 Primary: WebSocket (WSS)</h4>
+      <p>Koneksi utama via Wi-Fi/LAN. Encrypted TLS via <code>rustls</code>. Bidirectional, low-latency, persistent. Auto-discovery via mDNS.</p>
+    </div>
+    <div class="stack-card">
+      <h4>🔵 Fallback: BLE GATT</h4>
+      <p>Bluetooth Low Energy sebagai fallback kalau tidak ada Wi-Fi. Hemat baterai. Throughput lebih rendah tapi cukup untuk prompt/response text.</p>
+    </div>
+    <div class="stack-card">
+      <h4>🔔 Push Notifications</h4>
+      <p><strong>Firebase Cloud Messaging</strong> untuk background push (permission requests). In-app: langsung via WebSocket event. Fallback: local notification.</p>
+    </div>
+    <div class="stack-card">
+      <h4>💾 Local Storage</h4>
+      <p><strong>SQLite</strong> via <code>rusqlite</code> untuk session history, paired devices, dan konfigurasi. Ringan, embedded, zero-server.</p>
+    </div>
+    <div class="stack-card">
+      <h4>🔧 Build & Distribution</h4>
+      <p><code>cargo build --release</code> → single binary. Distribute via GitHub Releases, <code>cargo install</code>, atau Homebrew. CI/CD via GitHub Actions.</p>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ 7. PROJECT STRUCTURE ═══════════════════ -->
+  <div class="section-title theme-violet">
+    <div class="num">7</div>
+    <h2>Project Structure</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="tree-wrapper">
+    <div class="tree-code"><span class="folder">codeck/</span>
+├── <span class="folder">crates/</span>
+│   ├── <span class="folder">codeck-core/</span>         <span class="desc"># Shared library (protocol, types, crypto)</span>
+│   │   ├── <span class="file">src/protocol.rs</span>       <span class="desc"># Message types & serialization</span>
+│   │   ├── <span class="file">src/crypto.rs</span>         <span class="desc"># X25519 key exchange, JWT, TOTP</span>
+│   │   └── <span class="file">src/lib.rs</span>
+│   │
+│   ├── <span class="folder">codeck-daemon/</span>       <span class="desc"># Relay daemon binary</span>
+│   │   ├── <span class="file">src/main.rs</span>           <span class="desc"># CLI entry point (clap)</span>
+│   │   ├── <span class="file">src/server.rs</span>         <span class="desc"># WebSocket + BLE server</span>
+│   │   ├── <span class="file">src/pty_manager.rs</span>    <span class="desc"># Spawn & manage Claude Code pty</span>
+│   │   ├── <span class="file">src/discovery.rs</span>      <span class="desc"># mDNS broadcast</span>
+│   │   ├── <span class="file">src/watcher.rs</span>        <span class="desc"># File change detection & diff</span>
+│   │   ├── <span class="file">src/permission.rs</span>     <span class="desc"># Permission prompt detection</span>
+│   │   └── <span class="file">src/storage.rs</span>        <span class="desc"># SQLite session & config</span>
+│   │
+│   └── <span class="folder">codeck-mobile-ffi/</span>   <span class="desc"># FFI bindings for Flutter</span>
+│       └── <span class="file">src/lib.rs</span>            <span class="desc"># flutter_rust_bridge exports</span>
+│
+├── <span class="folder">mobile/</span>                      <span class="desc"># Flutter app</span>
+│   ├── <span class="folder">lib/</span>
+│   │   ├── <span class="file">main.dart</span>
+│   │   ├── <span class="folder">screens/</span>              <span class="desc"># Home, Prompt, Output, Settings</span>
+│   │   ├── <span class="folder">widgets/</span>              <span class="desc"># DiffView, Terminal, FileTree</span>
+│   │   └── <span class="folder">services/</span>             <span class="desc"># WS client, BLE client, notif</span>
+│   └── <span class="file">pubspec.yaml</span>
+│
+├── <span class="file">Cargo.toml</span>                   <span class="desc"># Workspace manifest</span>
+└── <span class="file">README.md</span></div>
+  </div>
+
+  <!-- ═══════════════════════════ 8. CLI PREVIEW ═════════════════════════ -->
+  <div class="section-title theme-emerald">
+    <div class="num">8</div>
+    <h2>CLI Preview — Usage</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="cli-wrapper">
+    <div class="cli-header">
+      <div class="cli-dot r"></div>
+      <div class="cli-dot y"></div>
+      <div class="cli-dot g"></div>
+      <span>Terminal — codeck</span>
+    </div>
+    <div class="cli-body"><span class="prompt">$</span> <span class="cmd">codeck</span> <span class="flag">serve</span>
+<span class="success">🦀 codeck Daemon v0.1.0</span>
+<span class="out">───────────────────────────────────────</span>
+<span class="info">📡 WebSocket listening on wss://0.0.0.0:7878</span>
+<span class="info">🔵 BLE GATT peripheral active</span>
+<span class="info">📢 mDNS broadcasting: codeck._ws._tcp.local</span>
+<span class="out">───────────────────────────────────────</span>
+<span class="warn">⏳ Waiting for mobile client...</span>
+
+<span class="success">✅ Paired with "Pixel 8 Pro"</span>
+<span class="info">🔗 Connection: WSS (LAN 192.168.1.42)</span>
+<span class="info">📂 Active project: ~/projects/my-app</span>
+<span class="out">───────────────────────────────────────</span>
+
+<span class="out">[14:32:01]</span> <span class="info">📨 Prompt received:</span> "Add dark mode toggle to settings page"
+<span class="out">[14:32:01]</span> <span class="cmd">Spawning Claude Code...</span>
+<span class="out">[14:32:03]</span> <span class="success">⚡ Streaming output to mobile</span>
+<span class="out">[14:32:15]</span> <span class="warn">🔔 Permission request → sent to mobile</span>
+<span class="out">[14:32:18]</span> <span class="success">✅ User approved (from mobile)</span>
+<span class="out">[14:32:34]</span> <span class="success">✅ Done — 3 files changed, diff sent</span>
+
+<span class="prompt">$</span> <span class="cmd">codeck</span> <span class="flag">status</span>
+<span class="out">Daemon:     </span><span class="success">running (PID 4821)</span>
+<span class="out">Connected:  </span><span class="success">Pixel 8 Pro (WSS)</span>
+<span class="out">Project:    </span><span class="info">~/projects/my-app</span>
+<span class="out">Sessions:   </span><span class="info">3 today (12 prompts)</span>
+<span class="out">Uptime:     </span><span class="info">2h 14m</span>
+
+<span class="prompt">$</span> <span class="cmd">codeck</span> <span class="flag">pair</span> <span class="flag">--show-code</span>
+<span class="warn">🔑 Pairing code: 847 291</span>
+<span class="out">Enter this code in your mobile app within 60 seconds.</span></div>
+  </div>
+
+  <!-- ═══════════════════════════ 9. SAFETY ═══════════════════════════════ -->
+  <div class="section-title theme-rose">
+    <div class="num">9</div>
+    <h2>Safety & Pertimbangan</h2>
+    <div class="line"></div>
+  </div>
+
+  <div class="note-grid">
+    <div class="note-card">
+      <h4>🔐 Security</h4>
+      <p>Semua traffic encrypted via TLS (rustls). Key exchange X25519. JWT session tokens dengan expiry. Auto-lock setelah idle. Whitelist command untuk auto-approve.</p>
+    </div>
+    <div class="note-card">
+      <h4>📶 Connection Loss</h4>
+      <p>Daemon buffer output ke ring buffer (VecDeque) saat HP disconnect. Reconnect → kirim buffered data. Opsi: pause Claude Code execution sampai reconnect.</p>
+    </div>
+    <div class="note-card">
+      <h4>⚡ Permission Timeout</h4>
+      <p>Default: deny setelah 5 menit timeout (safe mode). Configurable per-project auto-approve rules. Urgent permissions: sound + vibrate notification di HP.</p>
+    </div>
+    <div class="note-card">
+      <h4>🔋 Resource Usage</h4>
+      <p>Rust daemon ~5MB RAM idle. Minimal CPU karena async event-driven. Mobile: WebSocket (bukan polling). Output di-compress (zstd) sebelum kirim via BLE.</p>
+    </div>
+    <div class="note-card">
+      <h4>📁 Multi-Project</h4>
+      <p>Support unlimited project directories. Switch dari HP. Setiap project punya session history, auto-approve rules, dan git context terpisah.</p>
+    </div>
+    <div class="note-card">
+      <h4>🛡️ Sandboxing</h4>
+      <p>Opsional: jalankan Claude Code di restricted environment. Limit directory access. Block destructive commands. Configurable security policies.</p>
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>
